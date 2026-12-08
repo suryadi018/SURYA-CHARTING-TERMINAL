@@ -358,6 +358,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let wasEverConnected = false;
+    let failedAttempts = 0;
 
     const processQuoteAlerts = (q: MarketQuote) => {
       const matching = alertsRef.current.filter(
@@ -402,11 +404,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       if (disposed) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${protocol}//${window.location.host}/ws/market`);
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        wasEverConnected = true;
+        failedAttempts = 0;
+        setWsConnected(true);
+      };
       ws.onclose = () => {
         setWsConnected(false);
-        if (!disposed) {
-          reconnectTimer = setTimeout(connect, 3000);
+        failedAttempts += 1;
+        // On serverless hosts like Vercel, WS upgrades aren't supported; back off cleanly while 1s HTTP polling stays live
+        if (!disposed && (wasEverConnected || failedAttempts < 2)) {
+          reconnectTimer = setTimeout(connect, wasEverConnected ? 3000 : 8000);
         }
       };
       ws.onerror = () => setWsConnected(false);

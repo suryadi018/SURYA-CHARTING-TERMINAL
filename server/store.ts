@@ -45,7 +45,8 @@ interface StoreData {
   workspaces: Record<string, UserWorkspace>;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL_ENV);
+const DATA_DIR = IS_SERVERLESS ? '/tmp/sbt-data' : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'sbt-store.json');
 
 // Session signing secret read from env or ephemeral in-memory random bytes (per security guidelines)

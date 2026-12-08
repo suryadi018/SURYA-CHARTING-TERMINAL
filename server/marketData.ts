@@ -15,6 +15,8 @@ let lastWsHeartbeat = 0;
 let swissquoteInFlight = false;
 let cryptoFastInFlight = false;
 let yahooLoopInFlight = false;
+let lastQuotesUpdateMs = 0;
+let serverlessPollInFlight: Promise<void> | null = null;
 
 function estimateSpread(symbol: string, price: number): number {
   if (symbol === 'XAUUSD') return 0.35;
@@ -425,12 +427,29 @@ export async function refreshAllQuotes(): Promise<MarketQuote[]> {
     const slice = nonCrypto.slice(i, i + batchSize);
     await Promise.allSettled(slice.map((inst) => fetchYahooQuote(inst.symbol)));
   }
+  lastQuotesUpdateMs = Date.now();
   return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
 }
 
 export async function getQuotesForSymbols(symbols?: string[]): Promise<MarketQuote[]> {
   if (Object.keys(quoteCache).length === 0) {
     await refreshAllQuotes();
+  } else if (Date.now() - lastQuotesUpdateMs >= 900) {
+    // Keeps 1-second live ticks fresh in serverless environments (e.g. Vercel) without background loops
+    if (!serverlessPollInFlight) {
+      serverlessPollInFlight = Promise.allSettled([
+        fetchSwissquoteQuotes(),
+        fetchCryptoQuotesFast(),
+        refreshTraditionalFast(),
+      ])
+        .then(() => {
+          lastQuotesUpdateMs = Date.now();
+        })
+        .finally(() => {
+          serverlessPollInFlight = null;
+        });
+    }
+    await serverlessPollInFlight;
   }
   if (!symbols || symbols.length === 0) {
     return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
@@ -909,6 +928,7 @@ export function initMarketWebSocketServer(httpServer: HttpServer) {
 
   // Real-time 1-second loop: Swissquote Spot + Crypto fast REST + Traditional Yahoo 1s + WS Market & News Sync!
   setInterval(() => {
+    lastQuotesUpdateMs = Date.now();
     fetchSwissquoteQuotes().catch(() => {});
     fetchCryptoQuotesFast().catch(() => {});
     refreshTraditionalFast().catch(() => {});
