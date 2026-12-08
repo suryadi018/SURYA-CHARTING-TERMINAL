@@ -1,0 +1,6 @@
+{
+  "name": "SURYA BAFFET TERMINAL",
+  "description": "Where Intelligence Meets the Market — Institutional Financial Intelligence & Multi-Asset Trading Terminal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

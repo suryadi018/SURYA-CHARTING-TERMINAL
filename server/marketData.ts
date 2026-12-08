@@ -1,0 +1,938 @@
+import { WebSocket, WebSocketServer } from 'ws';
+import type { Server as HttpServer } from 'node:http';
+import { INSTRUMENTS, getInstrument } from '../src/lib/instruments';
+import { rebaseBarsToSpotPrice, timeframeToSeconds } from '../src/lib/chartUtils';
+import type { FeedStatus, MarketQuote, OHLCVBar, Timeframe } from '../src/types/terminal';
+import { fetchMacroNews, getNewsSnapshot, setOnNewsTranslatedCallback } from './newsAndCalendar';
+
+const quoteCache: Record<string, MarketQuote> = {};
+const dailyStatsCache: Record<string, { prevClose: number; high24h: number; low24h: number; volume: number; marketOpen: boolean }> = {};
+const historyCache: Record<string, { bars: OHLCVBar[]; source: string; feedStatus: FeedStatus; fetchedAt: number; cutoffIndex?: number; effectiveTimeframe?: Timeframe }> = {};
+
+let wss: WebSocketServer | null = null;
+let binanceWs: WebSocket | null = null;
+let lastWsHeartbeat = 0;
+let swissquoteInFlight = false;
+let cryptoFastInFlight = false;
+let yahooLoopInFlight = false;
+
+function estimateSpread(symbol: string, price: number): number {
+  if (symbol === 'XAUUSD') return 0.35;
+  if (symbol === 'XAGUSD') return 0.025;
+  if (symbol.endsWith('JPY')) return 0.015;
+  if (price > 0 && price < 0.001) return Number((price * 0.001).toFixed(8));
+  if (symbol.includes('USD') && price < 5) return 0.00012;
+  if (symbol.startsWith('BTC') || symbol.startsWith('ETH')) return Number((price * 0.0002).toFixed(2));
+  return Number(Math.max(0.0001, price * 0.0003).toFixed(4));
+}
+
+function broadcastMessage(payloadObj: unknown) {
+  if (!wss || wss.clients.size === 0) return;
+  const payload = JSON.stringify(payloadObj);
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(payload);
+    }
+  }
+}
+
+function broadcastQuote(quote: MarketQuote) {
+  broadcastMessage({ type: 'quote', data: quote });
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; SuryaBaffetTerminal/1.0)',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ==========================================
+// 1. LIVE CRYPTO (Binance Vision WS + 1s REST + Coinbase fallback)
+// ==========================================
+async function fetchCryptoQuotes(): Promise<void> {
+  const cryptoInstruments = INSTRUMENTS.filter((i) => i.assetClass === 'CRYPTO' && i.binanceSymbol);
+  const symbolsParam = encodeURIComponent(JSON.stringify(cryptoInstruments.map((i) => i.binanceSymbol)));
+
+  try {
+    const data = await fetchJsonWithTimeout(
+      `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${symbolsParam}`,
+      6000
+    );
+    if (Array.isArray(data)) {
+      const now = new Date().toISOString();
+      for (const item of data) {
+        const inst = cryptoInstruments.find((i) => i.binanceSymbol === item.symbol);
+        if (!inst) continue;
+        const price = Number(item.lastPrice);
+        if (!Number.isFinite(price) || price <= 0) continue;
+        const spread = estimateSpread(inst.symbol, price);
+        const quote: MarketQuote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid: Number((price - spread / 2).toFixed(inst.decimals)),
+          ask: Number((price + spread / 2).toFixed(inst.decimals)),
+          spread,
+          change: Number(item.priceChange),
+          changePercent: Number(item.priceChangePercent),
+          high24h: Number(item.highPrice),
+          low24h: Number(item.lowPrice),
+          volume: Number(item.volume),
+          marketOpen: true,
+          source: 'Binance Spot',
+          feedStatus: Date.now() - lastWsHeartbeat < 15000 ? 'LIVE_WS' : 'LIVE_POLL',
+          lastUpdated: now,
+          decimals: inst.decimals,
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+      }
+      return;
+    }
+  } catch {
+    // Fallback to Coinbase Exchange public ticker for major USD pairs
+    for (const inst of cryptoInstruments.slice(0, 12)) {
+      try {
+        const pair = `${inst.symbol.replace('USD', '')}-USD`;
+        const stats = await fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/stats`, 4500);
+        const ticker = await fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/ticker`, 4500);
+        const price = Number(ticker.price);
+        if (!Number.isFinite(price) || price <= 0) continue;
+        const open = Number(stats.open) || price;
+        const bid = Number(ticker.bid) || price;
+        const ask = Number(ticker.ask) || price;
+        const quote: MarketQuote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid,
+          ask,
+          spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+          change: Number((price - open).toFixed(inst.decimals)),
+          changePercent: open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0,
+          high24h: Number(stats.high) || price,
+          low24h: Number(stats.low) || price,
+          volume: Number(stats.volume) || 0,
+          marketOpen: true,
+          source: 'Coinbase Exchange',
+          feedStatus: 'LIVE_POLL',
+          lastUpdated: new Date().toISOString(),
+          decimals: inst.decimals,
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+      } catch (err) {
+        if (quoteCache[inst.symbol]) {
+          quoteCache[inst.symbol].feedStatus = 'CACHED';
+          quoteCache[inst.symbol].error = err instanceof Error ? err.message : 'Feed unavailable';
+        }
+      }
+    }
+  }
+}
+
+async function fetchCryptoQuotesFast(): Promise<void> {
+  if (cryptoFastInFlight) return;
+  cryptoFastInFlight = true;
+  try {
+    const cryptoInstruments = INSTRUMENTS.filter((i) => i.assetClass === 'CRYPTO' && i.binanceSymbol);
+    const symbolsParam = encodeURIComponent(JSON.stringify(cryptoInstruments.map((i) => i.binanceSymbol)));
+    const data = await fetchJsonWithTimeout(
+      `https://data-api.binance.vision/api/v3/ticker/bookTicker?symbols=${symbolsParam}`,
+      2500
+    );
+    if (!Array.isArray(data)) return;
+    const now = new Date().toISOString();
+    for (const item of data) {
+      const inst = cryptoInstruments.find((i) => i.binanceSymbol === item.symbol);
+      if (!inst) continue;
+      const bid = Number(item.bidPrice);
+      const ask = Number(item.askPrice);
+      if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) continue;
+      const mid = Number(((bid + ask) / 2).toFixed(inst.decimals));
+      const existing = quoteCache[inst.symbol];
+      const openRef = existing && existing.price > 0 ? existing.price - existing.change : mid;
+      const change = Number((mid - openRef).toFixed(inst.decimals));
+      const changePercent = openRef > 0 ? Number(((change / openRef) * 100).toFixed(2)) : 0;
+
+      const quote: MarketQuote = {
+        symbol: inst.symbol,
+        name: inst.name,
+        assetClass: inst.assetClass,
+        price: mid,
+        bid: Number(bid.toFixed(inst.decimals)),
+        ask: Number(ask.toFixed(inst.decimals)),
+        spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+        change,
+        changePercent,
+        high24h: existing?.high24h ? Math.max(existing.high24h, mid) : mid,
+        low24h: existing?.low24h && existing.low24h > 0 ? Math.min(existing.low24h, mid) : mid,
+        volume: existing?.volume || 0,
+        marketOpen: true,
+        source: 'Binance Spot',
+        feedStatus: Date.now() - lastWsHeartbeat < 5000 ? 'LIVE_WS' : 'LIVE_POLL',
+        lastUpdated: now,
+        decimals: inst.decimals,
+      };
+      const changed = !existing || existing.price !== mid || existing.bid !== quote.bid || existing.ask !== quote.ask;
+      quoteCache[inst.symbol] = quote;
+      if (changed) broadcastQuote(quote);
+    }
+  } catch {
+    // Silent fallback
+  } finally {
+    cryptoFastInFlight = false;
+  }
+}
+
+// ==========================================
+// 2. SWISSQUOTE LIVE SPOT FX & PRECIOUS METALS (1s BBO)
+// ==========================================
+async function fetchSwissquoteQuotes(): Promise<void> {
+  if (swissquoteInFlight) return;
+  swissquoteInFlight = true;
+  try {
+    const spotInstruments = INSTRUMENTS.filter((i) => Boolean(i.swissquoteSymbol));
+    await Promise.allSettled(
+      spotInstruments.map(async (inst) => {
+        try {
+          const data = await fetchJsonWithTimeout(
+            `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${inst.swissquoteSymbol}`,
+            2500
+          );
+          const topo = Array.isArray(data) ? data[0] : null;
+          const profiles = topo?.spreadProfilePrices;
+          if (!Array.isArray(profiles) || profiles.length === 0) return;
+
+          const chosen =
+            profiles.find((p: any) => p.spreadProfile === 'prime') ||
+            profiles.find((p: any) => p.spreadProfile === 'premium') ||
+            profiles[0];
+
+          const bid = Number(chosen.bid);
+          const ask = Number(chosen.ask);
+          if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) return;
+
+          const mid = Number(((bid + ask) / 2).toFixed(inst.decimals));
+          const spread = Number(Math.max(0, ask - bid).toFixed(inst.decimals));
+          const stats = dailyStatsCache[inst.symbol];
+          const existing = quoteCache[inst.symbol];
+
+          const prevClose = stats?.prevClose || (existing?.price ? existing.price - existing.change : mid);
+          const change = Number((mid - prevClose).toFixed(inst.decimals));
+          const changePercent = prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0;
+          const high24h = Number(
+            Math.max(stats?.high24h || 0, existing?.high24h || 0, mid).toFixed(inst.decimals)
+          );
+          const low24h = Number(
+            Math.min(stats?.low24h || Infinity, existing?.low24h || Infinity, mid).toFixed(inst.decimals)
+          );
+
+          const priceChanged = !existing || existing.price !== mid || existing.bid !== Number(bid.toFixed(inst.decimals)) || existing.ask !== Number(ask.toFixed(inst.decimals));
+          const quote: MarketQuote = {
+            symbol: inst.symbol,
+            name: inst.name,
+            assetClass: inst.assetClass,
+            price: mid,
+            bid: Number(bid.toFixed(inst.decimals)),
+            ask: Number(ask.toFixed(inst.decimals)),
+            spread,
+            change,
+            changePercent,
+            high24h: Number.isFinite(high24h) ? high24h : mid,
+            low24h: Number.isFinite(low24h) ? low24h : mid,
+            volume: stats?.volume || existing?.volume || 0,
+            marketOpen: stats?.marketOpen ?? true,
+            source: 'Swissquote Spot',
+            feedStatus: 'LIVE_WS',
+            lastUpdated: new Date().toISOString(),
+            decimals: inst.decimals,
+          };
+          quoteCache[inst.symbol] = quote;
+          if (priceChanged) {
+            broadcastQuote(quote);
+          }
+        } catch {
+          // Keep existing quote or let Yahoo fallback populate
+        }
+      })
+    );
+  } finally {
+    swissquoteInFlight = false;
+  }
+}
+
+// ==========================================
+// 3. FOREX, COMMODITIES, INDICES, BONDS, STOCKS (Yahoo Finance + Commercial Adapters)
+// ==========================================
+async function fetchYahooQuote(symbol: string): Promise<void> {
+  const inst = getInstrument(symbol);
+
+  if (process.env.TWELVE_DATA_API_KEY && inst.twelveDataSymbol) {
+    try {
+      const td = await fetchJsonWithTimeout(
+        `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(inst.twelveDataSymbol)}&apikey=${process.env.TWELVE_DATA_API_KEY}`,
+        5000
+      );
+      if (td && td.close && !td.code) {
+        const price = Number(td.close);
+        const prev = Number(td.previous_close) || price;
+        const spread = estimateSpread(inst.symbol, price);
+        const quote: MarketQuote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid: Number((price - spread / 2).toFixed(inst.decimals)),
+          ask: Number((price + spread / 2).toFixed(inst.decimals)),
+          spread,
+          change: Number((price - prev).toFixed(inst.decimals)),
+          changePercent: Number(td.percent_change) || 0,
+          high24h: Number(td.high) || price,
+          low24h: Number(td.low) || price,
+          volume: Number(td.volume) || 0,
+          marketOpen: td.is_market_open ?? true,
+          source: 'Twelve Data',
+          feedStatus: 'LIVE_POLL',
+          lastUpdated: new Date().toISOString(),
+          decimals: inst.decimals,
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+        return;
+      }
+    } catch {
+      // Fall through to Yahoo Finance
+    }
+  }
+
+  try {
+    const data = await fetchJsonWithTimeout(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=1m&range=1d`,
+      5000
+    );
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (!meta || typeof meta.regularMarketPrice !== 'number') {
+      throw new Error('Empty Yahoo Finance meta');
+    }
+    const yahooPrice = Number(meta.regularMarketPrice);
+    const yahooPrev = Number(meta.chartPreviousClose || meta.previousClose || yahooPrice);
+    const yahooHigh = Number((meta.regularMarketDayHigh || yahooPrice).toFixed(inst.decimals));
+    const yahooLow = Number((meta.regularMarketDayLow || yahooPrice).toFixed(inst.decimals));
+    const isMarketOpen = meta.marketState === 'REGULAR' || inst.assetClass === 'FOREX' || inst.assetClass === 'COMMODITIES';
+
+    const existingSpot = quoteCache[inst.symbol];
+    if (inst.swissquoteSymbol && existingSpot?.source === 'Swissquote Spot' && existingSpot.price > 0) {
+      const basis = existingSpot.price - yahooPrice;
+      const adjPrev = Number((yahooPrev + basis).toFixed(inst.decimals));
+      dailyStatsCache[inst.symbol] = {
+        prevClose: adjPrev,
+        high24h: Number((yahooHigh + basis).toFixed(inst.decimals)),
+        low24h: Number((yahooLow + basis).toFixed(inst.decimals)),
+        volume: Number(meta.regularMarketVolume || 0),
+        marketOpen: isMarketOpen,
+      };
+      return;
+    }
+
+    const change = yahooPrice - yahooPrev;
+    const changePercent = yahooPrev > 0 ? (change / yahooPrev) * 100 : 0;
+    const spread = estimateSpread(inst.symbol, yahooPrice);
+
+    const quote: MarketQuote = {
+      symbol: inst.symbol,
+      name: inst.name,
+      assetClass: inst.assetClass,
+      price: Number(yahooPrice.toFixed(inst.decimals)),
+      bid: Number((yahooPrice - spread / 2).toFixed(inst.decimals)),
+      ask: Number((yahooPrice + spread / 2).toFixed(inst.decimals)),
+      spread,
+      change: Number(change.toFixed(inst.decimals)),
+      changePercent: Number(changePercent.toFixed(2)),
+      high24h: yahooHigh,
+      low24h: yahooLow,
+      volume: Number(meta.regularMarketVolume || 0),
+      marketOpen: isMarketOpen,
+      source: 'Yahoo Finance',
+      feedStatus: 'LIVE_POLL',
+      lastUpdated: new Date().toISOString(),
+      decimals: inst.decimals,
+    };
+    quoteCache[inst.symbol] = quote;
+    broadcastQuote(quote);
+  } catch (err) {
+    if (quoteCache[inst.symbol]) {
+      quoteCache[inst.symbol] = {
+        ...quoteCache[inst.symbol],
+        feedStatus: 'CACHED',
+        error: err instanceof Error ? err.message : 'Upstream quote error',
+      };
+    } else {
+      quoteCache[inst.symbol] = {
+        symbol: inst.symbol,
+        name: inst.name,
+        assetClass: inst.assetClass,
+        price: 0,
+        bid: 0,
+        ask: 0,
+        spread: 0,
+        change: 0,
+        changePercent: 0,
+        high24h: 0,
+        low24h: 0,
+        volume: 0,
+        marketOpen: false,
+        source: 'Unavailable',
+        feedStatus: 'DISCONNECTED',
+        lastUpdated: new Date().toISOString(),
+        decimals: inst.decimals,
+        error: err instanceof Error ? err.message : 'Feed unavailable',
+      };
+    }
+  }
+}
+
+async function refreshTraditionalFast(): Promise<void> {
+  if (yahooLoopInFlight) return;
+  yahooLoopInFlight = true;
+  try {
+    const nonCrypto = INSTRUMENTS.filter((i) => i.assetClass !== 'CRYPTO' && !i.swissquoteSymbol);
+    await Promise.allSettled(nonCrypto.map((inst) => fetchYahooQuote(inst.symbol)));
+  } finally {
+    yahooLoopInFlight = false;
+  }
+}
+
+export async function refreshAllQuotes(): Promise<MarketQuote[]> {
+  await Promise.allSettled([fetchCryptoQuotes(), fetchSwissquoteQuotes()]);
+  const nonCrypto = INSTRUMENTS.filter((i) => i.assetClass !== 'CRYPTO');
+  const batchSize = 8;
+  for (let i = 0; i < nonCrypto.length; i += batchSize) {
+    const slice = nonCrypto.slice(i, i + batchSize);
+    await Promise.allSettled(slice.map((inst) => fetchYahooQuote(inst.symbol)));
+  }
+  return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
+}
+
+export async function getQuotesForSymbols(symbols?: string[]): Promise<MarketQuote[]> {
+  if (Object.keys(quoteCache).length === 0) {
+    await refreshAllQuotes();
+  }
+  if (!symbols || symbols.length === 0) {
+    return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
+  }
+  const missing = symbols.filter((s) => !quoteCache[s] || quoteCache[s].feedStatus === 'DISCONNECTED');
+  if (missing.length > 0) {
+    await Promise.allSettled(missing.map((s) => fetchYahooQuote(s)));
+  }
+  return symbols.map((s) => quoteCache[s]).filter(Boolean);
+}
+
+export function getCachedQuotesMap(): Record<string, MarketQuote> {
+  return { ...quoteCache };
+}
+
+// ==========================================
+// 3. HISTORICAL OHLCV BARS FOR CHARTING + FREE-DATE BAR REPLAY
+// ==========================================
+function mapTimeframeToBinance(tf: Timeframe): { interval: string; sec: number } {
+  switch (tf) {
+    case '1s':
+    case '5s':
+    case '15s':
+    case '30s':
+    case '1m':
+      return { interval: '1m', sec: 60 };
+    case '3m':
+      return { interval: '3m', sec: 180 };
+    case '5m':
+      return { interval: '5m', sec: 300 };
+    case '15m':
+      return { interval: '15m', sec: 900 };
+    case '30m':
+    case '45m':
+      return { interval: '30m', sec: 1800 };
+    case '1h':
+      return { interval: '1h', sec: 3600 };
+    case '2h':
+      return { interval: '2h', sec: 7200 };
+    case '4h':
+      return { interval: '4h', sec: 14400 };
+    case '1D':
+      return { interval: '1d', sec: 86400 };
+    case '1W':
+      return { interval: '1w', sec: 604800 };
+    case '1M':
+      return { interval: '1M', sec: 2592000 };
+  }
+}
+
+function mapTimeframeToYahoo(tf: Timeframe): { interval: string; range: string } {
+  switch (tf) {
+    case '1s':
+    case '5s':
+    case '15s':
+    case '30s':
+    case '1m':
+      return { interval: '1m', range: '5d' };
+    case '3m':
+    case '5m':
+      return { interval: '5m', range: '1mo' };
+    case '15m':
+      return { interval: '15m', range: '1mo' };
+    case '30m':
+    case '45m':
+      return { interval: '30m', range: '1mo' };
+    case '1h':
+    case '2h':
+    case '4h':
+      return { interval: '1h', range: '6mo' };
+    case '1D':
+      return { interval: '1d', range: '2y' };
+    case '1W':
+      return { interval: '1wk', range: '5y' };
+    case '1M':
+      return { interval: '1mo', range: '10y' };
+  }
+}
+
+function resolveHistoricalYahooTimeframe(tf: Timeframe, targetEndSec: number): Timeframe {
+  const ageDays = (Date.now() / 1000 - targetEndSec) / 86400;
+  if (['1s', '5s', '15s', '30s', '1m'].includes(tf) && ageDays > 6) {
+    return ageDays > 700 ? '1D' : '1h';
+  }
+  if (['3m', '5m', '15m', '30m', '45m'].includes(tf) && ageDays > 55) {
+    return ageDays > 700 ? '1D' : '1h';
+  }
+  if (['1h', '2h', '4h'].includes(tf) && ageDays > 700) {
+    return '1D';
+  }
+  return tf;
+}
+
+function aggregateBars(bars: OHLCVBar[], groupCount: number): OHLCVBar[] {
+  if (groupCount <= 1) return bars;
+  const out: OHLCVBar[] = [];
+  for (let i = 0; i < bars.length; i += groupCount) {
+    const chunk = bars.slice(i, i + groupCount);
+    if (chunk.length === 0) continue;
+    out.push({
+      time: chunk[0].time,
+      open: chunk[0].open,
+      high: Math.max(...chunk.map((c) => c.high)),
+      low: Math.min(...chunk.map((c) => c.low)),
+      close: chunk[chunk.length - 1].close,
+      volume: chunk.reduce((acc, c) => acc + c.volume, 0),
+    });
+  }
+  return out;
+}
+
+export async function fetchChartHistory(
+  symbol: string,
+  timeframe: Timeframe,
+  limit = 350,
+  endTimeSec?: number
+): Promise<{
+  bars: OHLCVBar[];
+  source: string;
+  feedStatus: FeedStatus;
+  lastUpdated: string;
+  cutoffIndex?: number;
+  effectiveTimeframe?: Timeframe;
+  error?: string;
+}> {
+  const hasReplayTarget = typeof endTimeSec === 'number' && Number.isFinite(endTimeSec) && endTimeSec > 0;
+  const cacheKey = hasReplayTarget
+    ? `${symbol}_${timeframe}_replay_${Math.floor(endTimeSec / 60)}`
+    : `${symbol}_${timeframe}`;
+
+  const cached = historyCache[cacheKey];
+  const cacheMaxAge = hasReplayTarget ? 300000 : 12000;
+  if (cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+    return {
+      bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+      source: cached.source,
+      feedStatus: cached.feedStatus,
+      lastUpdated: new Date(cached.fetchedAt).toISOString(),
+      cutoffIndex: cached.cutoffIndex,
+      effectiveTimeframe: cached.effectiveTimeframe,
+    };
+  }
+
+  const inst = getInstrument(symbol);
+
+  // 1. Binance Vision Klines for Crypto (supports historical replay back to 2017!)
+  if (inst.binanceSymbol) {
+    try {
+      const { interval } = mapTimeframeToBinance(timeframe);
+      if (hasReplayTarget) {
+        const half = Math.min(240, Math.max(120, Math.floor(limit / 2)));
+        const targetMs = Math.floor(endTimeSec * 1000);
+        const [pastRaw, futureRaw] = await Promise.all([
+          fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&endTime=${targetMs}&limit=${half}`,
+            8000
+          ).catch(() => []),
+          fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&startTime=${targetMs + 1}&limit=${half}`,
+            8000
+          ).catch(() => []),
+        ]);
+
+        const mapKline = (k: any[]): OHLCVBar => ({
+          time: Math.floor(Number(k[0]) / 1000),
+          open: Number(k[1]),
+          high: Number(k[2]),
+          low: Number(k[3]),
+          close: Number(k[4]),
+          volume: Number(k[5]),
+        });
+
+        let pastBars = Array.isArray(pastRaw) ? pastRaw.map(mapKline) : [];
+        let futureBars = Array.isArray(futureRaw) ? futureRaw.map(mapKline) : [];
+
+        // If coin didn't exist at requested date (e.g. SUI/PEPE in 2019), fetch earliest available bars
+        if (pastBars.length === 0 && futureBars.length > 0) {
+          pastBars = futureBars.slice(0, Math.min(60, Math.floor(futureBars.length / 2)));
+          futureBars = futureBars.slice(pastBars.length);
+        }
+
+        const mergedMap = new Map<number, OHLCVBar>();
+        for (const b of [...pastBars, ...futureBars]) mergedMap.set(b.time, b);
+        const bars = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
+
+        if (bars.length > 0) {
+          const cutoffIndex = Math.max(15, Math.min(bars.length, pastBars.length || Math.floor(bars.length / 2)));
+          historyCache[cacheKey] = {
+            bars,
+            source: 'Binance Historical Replay',
+            feedStatus: 'LIVE_POLL',
+            fetchedAt: Date.now(),
+            cutoffIndex,
+            effectiveTimeframe: timeframe,
+          };
+          return {
+            bars,
+            source: 'Binance Historical Replay',
+            feedStatus: 'LIVE_POLL',
+            lastUpdated: new Date().toISOString(),
+            cutoffIndex,
+            effectiveTimeframe: timeframe,
+          };
+        }
+      } else {
+        const raw = await fetchJsonWithTimeout(
+          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 500)}`,
+          8000
+        );
+        if (Array.isArray(raw) && raw.length > 0) {
+          const bars: OHLCVBar[] = raw.map((k: any[]) => ({
+            time: Math.floor(Number(k[0]) / 1000),
+            open: Number(k[1]),
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4]),
+            volume: Number(k[5]),
+          }));
+          const feedStatus: FeedStatus = Date.now() - lastWsHeartbeat < 15000 ? 'LIVE_WS' : 'LIVE_POLL';
+          historyCache[cacheKey] = { bars, source: 'Binance Spot', feedStatus, fetchedAt: Date.now() };
+          return { bars, source: 'Binance Spot', feedStatus, lastUpdated: new Date().toISOString() };
+        }
+      }
+    } catch {
+      // Fall through to Yahoo Finance
+    }
+  }
+
+  // 2. Yahoo Finance Chart API (Live + Deep Historical Any-Year Replay)
+  try {
+    const effectiveTf = hasReplayTarget
+      ? resolveHistoricalYahooTimeframe(timeframe, endTimeSec)
+      : timeframe;
+    const { interval, range } = mapTimeframeToYahoo(effectiveTf);
+
+    let yahooUrl: string;
+    if (hasReplayTarget) {
+      const tfSec = timeframeToSeconds(effectiveTf);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 210));
+      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 210));
+      yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&period1=${period1}&period2=${Math.max(period1 + tfSec * 10, period2)}`;
+    } else {
+      yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&range=${range}`;
+    }
+
+    const data = await fetchJsonWithTimeout(yahooUrl, 9000);
+    const result = data?.chart?.result?.[0];
+    const timestamps: number[] = result?.timestamp || [];
+    const quote = result?.indicators?.quote?.[0];
+    if (!quote || timestamps.length === 0) {
+      throw new Error('No historical candle bars returned for the selected date range');
+    }
+
+    let bars: OHLCVBar[] = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i] ?? 0;
+      if (o == null || h == null || l == null || c == null) continue;
+      bars.push({
+        time: timestamps[i],
+        open: Number(o),
+        high: Number(h),
+        low: Number(l),
+        close: Number(c),
+        volume: Number(v),
+      });
+    }
+
+    if (effectiveTf === '2h') bars = aggregateBars(bars, 2);
+    if (effectiveTf === '4h') bars = aggregateBars(bars, 4);
+
+    const deduped: OHLCVBar[] = [];
+    let lastT = 0;
+    for (const b of bars) {
+      if (b.time > lastT) {
+        deduped.push(b);
+        lastT = b.time;
+      }
+    }
+
+    let sliced = hasReplayTarget ? deduped : deduped.slice(-limit);
+    let sourceLabel = hasReplayTarget ? 'Yahoo Historical Replay' : 'Yahoo Finance';
+    let feedStatus: FeedStatus = 'LIVE_POLL';
+
+    // Only align onto live Swissquote spot for TODAY'S live chart — NEVER corrupt past historical years!
+    const isRecentLive = !hasReplayTarget || Date.now() / 1000 - endTimeSec < 86400 * 2;
+    if (inst.swissquoteSymbol && isRecentLive) {
+      if (!quoteCache[symbol] || quoteCache[symbol].source !== 'Swissquote Spot') {
+        await fetchSwissquoteQuotes();
+      }
+      const spot = quoteCache[symbol];
+      if (spot?.source === 'Swissquote Spot' && spot.price > 0) {
+        sliced = rebaseBarsToSpotPrice(sliced, spot.price).map((b) => ({
+          ...b,
+          open: Number(b.open.toFixed(inst.decimals)),
+          high: Number(b.high.toFixed(inst.decimals)),
+          low: Number(b.low.toFixed(inst.decimals)),
+          close: Number(b.close.toFixed(inst.decimals)),
+        }));
+        sourceLabel = 'Swissquote Spot';
+        feedStatus = 'LIVE_WS';
+      }
+    }
+
+    let cutoffIndex: number | undefined;
+    if (hasReplayTarget && sliced.length > 0) {
+      const idx = sliced.findIndex((b) => b.time >= endTimeSec);
+      cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
+    }
+
+    historyCache[cacheKey] = {
+      bars: sliced,
+      source: sourceLabel,
+      feedStatus,
+      fetchedAt: Date.now(),
+      cutoffIndex,
+      effectiveTimeframe: effectiveTf,
+    };
+    return {
+      bars: sliced,
+      source: sourceLabel,
+      feedStatus,
+      lastUpdated: new Date().toISOString(),
+      cutoffIndex,
+      effectiveTimeframe: effectiveTf,
+    };
+  } catch (err) {
+    if (cached) {
+      return {
+        bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+        source: cached.source,
+        feedStatus: 'CACHED',
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        cutoffIndex: cached.cutoffIndex,
+        effectiveTimeframe: cached.effectiveTimeframe,
+        error: err instanceof Error ? err.message : 'Upstream history fetch failed',
+      };
+    }
+    return {
+      bars: [],
+      source: 'Unavailable',
+      feedStatus: 'DISCONNECTED',
+      lastUpdated: new Date().toISOString(),
+      error: err instanceof Error ? err.message : 'Failed to fetch market history',
+    };
+  }
+}
+
+// ==========================================
+// 4. REAL-TIME 1-SECOND WEBSOCKET ENGINE
+// ==========================================
+function connectUpstreamCryptoStream() {
+  const streams = INSTRUMENTS.filter((i) => i.binanceSymbol)
+    .flatMap((i) => [
+      `${i.binanceSymbol!.toLowerCase()}@miniTicker`,
+      `${i.binanceSymbol!.toLowerCase()}@bookTicker`,
+    ])
+    .join('/');
+  const url = `wss://data-stream.binance.vision/stream?streams=${streams}`;
+
+  try {
+    binanceWs = new WebSocket(url);
+    binanceWs.on('open', () => {
+      lastWsHeartbeat = Date.now();
+      console.log('[MarketWS] Connected to Binance Vision live sub-second crypto stream');
+    });
+    binanceWs.on('message', (raw) => {
+      try {
+        lastWsHeartbeat = Date.now();
+        const msg = JSON.parse(raw.toString());
+        const streamName: string = msg?.stream || '';
+        const d = msg?.data;
+        if (!d || !d.s) return;
+        const inst = INSTRUMENTS.find((i) => i.binanceSymbol === d.s);
+        if (!inst) return;
+
+        if (streamName.endsWith('@bookTicker') || (d.b && d.a && !d.c)) {
+          const bid = Number(d.b);
+          const ask = Number(d.a);
+          if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) return;
+          const mid = Number(((bid + ask) / 2).toFixed(inst.decimals));
+          const existing = quoteCache[inst.symbol];
+          const openRef = existing && existing.price > 0 ? existing.price - existing.change : mid;
+          const change = Number((mid - openRef).toFixed(inst.decimals));
+          const changePercent = openRef > 0 ? Number(((change / openRef) * 100).toFixed(2)) : 0;
+          const quote: MarketQuote = {
+            symbol: inst.symbol,
+            name: inst.name,
+            assetClass: inst.assetClass,
+            price: mid,
+            bid: Number(bid.toFixed(inst.decimals)),
+            ask: Number(ask.toFixed(inst.decimals)),
+            spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+            change,
+            changePercent,
+            high24h: existing?.high24h ? Math.max(existing.high24h, mid) : mid,
+            low24h: existing?.low24h && existing.low24h > 0 ? Math.min(existing.low24h, mid) : mid,
+            volume: existing?.volume || 0,
+            marketOpen: true,
+            source: 'Binance Spot WS',
+            feedStatus: 'LIVE_WS',
+            lastUpdated: new Date().toISOString(),
+            decimals: inst.decimals,
+          };
+          quoteCache[inst.symbol] = quote;
+          broadcastQuote(quote);
+          return;
+        }
+
+        const price = Number(d.c);
+        if (!Number.isFinite(price) || price <= 0) return;
+        const open = Number(d.o) || price;
+        const spread = estimateSpread(inst.symbol, price);
+        const quote: MarketQuote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid: Number((price - spread / 2).toFixed(inst.decimals)),
+          ask: Number((price + spread / 2).toFixed(inst.decimals)),
+          spread,
+          change: Number((price - open).toFixed(inst.decimals)),
+          changePercent: open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0,
+          high24h: Number(d.h) || price,
+          low24h: Number(d.l) || price,
+          volume: Number(d.v) || 0,
+          marketOpen: true,
+          source: 'Binance Spot WS',
+          feedStatus: 'LIVE_WS',
+          lastUpdated: new Date().toISOString(),
+          decimals: inst.decimals,
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+      } catch {
+        // Ignore malformed tick
+      }
+    });
+    binanceWs.on('error', () => {
+      // Quietly fallback to polling
+    });
+    binanceWs.on('close', () => {
+      setTimeout(connectUpstreamCryptoStream, 10000);
+    });
+  } catch {
+    setTimeout(connectUpstreamCryptoStream, 10000);
+  }
+}
+
+export function initMarketWebSocketServer(httpServer: HttpServer) {
+  wss = new WebSocketServer({ server: httpServer, path: '/ws/market' });
+
+  wss.on('connection', (socket) => {
+    const snapshot = Object.values(quoteCache);
+    if (snapshot.length > 0) {
+      socket.send(JSON.stringify({ type: 'snapshot', data: snapshot }));
+    }
+    const newsSnap = getNewsSnapshot();
+    if (newsSnap.items.length > 0) {
+      socket.send(JSON.stringify({ type: 'news', data: newsSnap }));
+    }
+  });
+
+  // Initial pull for quotes & auto-translated Indonesian news wire
+  setOnNewsTranslatedCallback((snap) => {
+    broadcastMessage({ type: 'news', data: snap });
+  });
+  refreshAllQuotes().catch((e) => console.error('[MarketData] Initial pull error:', e));
+  fetchMacroNews(true)
+    .then((snap) => broadcastMessage({ type: 'news', data: snap }))
+    .catch((e) => console.error('[MacroNews] Initial pull error:', e));
+
+  // Real-time 1-second loop: Swissquote Spot + Crypto fast REST + Traditional Yahoo 1s + WS Market & News Sync!
+  setInterval(() => {
+    fetchSwissquoteQuotes().catch(() => {});
+    fetchCryptoQuotesFast().catch(() => {});
+    refreshTraditionalFast().catch(() => {});
+    const snap = Object.values(quoteCache);
+    const newsSnap = getNewsSnapshot();
+    broadcastMessage({
+      type: 'pulse_1s',
+      serverTime: new Date().toISOString(),
+      quotes: snap,
+      news: newsSnap,
+    });
+  }, 1000);
+
+  // Real-time 1-second breaking news wire pull + background Bahasa Indonesia translation
+  setInterval(() => {
+    fetchMacroNews(true)
+      .then((snap) => broadcastMessage({ type: 'news', data: snap }))
+      .catch(() => {});
+  }, 1000);
+
+  // Full 15s crypto 24h stats reconciliation
+  setInterval(() => {
+    fetchCryptoQuotes().catch(() => {});
+  }, 15000);
+
+  connectUpstreamCryptoStream();
+}

@@ -1,0 +1,924 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FastForward,
+  LayoutGrid as LayoutGridIcon,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  Plus,
+  Redo2,
+  Rewind,
+  RotateCcw,
+  Save,
+  Scissors,
+  Search,
+  StepForward,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { DEFAULT_FAVORITE_TOOLS, reorderDrawingZOrder } from '../lib/drawingUtils';
+import { INDICATOR_CATALOG, createIndicatorInstance } from '../lib/indicators';
+import { getInstrument, INSTRUMENTS } from '../lib/instruments';
+import { buildPanesForGrid, useTerminal } from '../context/TerminalContext';
+import type {
+  ChartPaneState,
+  DrawingObject,
+  DrawingToolType,
+  IndicatorConfig,
+  LayoutGrid,
+  MagnetMode,
+  SavedChartLayout,
+  Timeframe,
+} from '../types/terminal';
+import { ChartPane } from './ChartPane';
+import { ChartColorModal } from './ChartColorModal';
+import { DrawingSettingsModal } from './DrawingSettingsModal';
+import { IndicatorEditorModal } from './IndicatorEditorModal';
+import { ObjectTreeModal } from './ObjectTreeModal';
+import { TradingViewDrawingRail } from './TradingViewDrawingRail';
+
+export function ChartTerminal() {
+  const {
+    activeLayout,
+    setActiveLayout,
+    layouts,
+    saveLayouts,
+    chartAppearance,
+    saveChartAppearance,
+    drawings,
+    saveDrawings,
+    limits,
+    alerts,
+    saveAlerts,
+    quotes,
+    pushNotification,
+  } = useTerminal();
+
+  const [selectedPaneIdx, setSelectedPaneIdx] = useState(0);
+  const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const [magnetMode, setMagnetMode] = useState<MagnetMode>('off');
+  const [stayInDrawingMode, setStayInDrawingMode] = useState(false);
+  const [drawingsLocked, setDrawingsLocked] = useState(false);
+  const [drawingsHidden, setDrawingsHidden] = useState(false);
+  const [favoriteTools, setFavoriteTools] = useState<DrawingToolType[]>(() => {
+    try {
+      const raw = localStorage.getItem('sbt_fav_tools');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return DEFAULT_FAVORITE_TOOLS;
+  });
+  const [showFavoritesBar, setShowFavoritesBar] = useState(true);
+  const [zoomTrigger, setZoomTrigger] = useState(0);
+  const [resetViewTrigger, setResetViewTrigger] = useState(0);
+
+  // Undo / Redo drawing history stacks
+  const [undoStack, setUndoStack] = useState<DrawingObject[][]>([]);
+  const [redoStack, setRedoStack] = useState<DrawingObject[][]>([]);
+
+  // Bar Replay State (matches TradingView Replay + Free Historical Date & Year Jump)
+  const [replayActive, setReplayActive] = useState(false);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replayLimit, setReplayLimit] = useState<number>(80);
+  const [replayTotalBars, setReplayTotalBars] = useState<number>(320);
+  const [replayEndTime, setReplayEndTime] = useState<number | null>(null);
+  const [replayDateInput, setReplayDateInput] = useState<string>('2022-11-09T12:00');
+  const [replayNote, setReplayNote] = useState<string | null>(null);
+  const [replaySelectMode, setReplaySelectMode] = useState(false);
+  const [replaySpeedMs, setReplaySpeedMs] = useState<650 | 325 | 140>(650);
+
+  const [indicatorModalOpen, setIndicatorModalOpen] = useState(false);
+  const [colorModalOpen, setColorModalOpen] = useState(false);
+  const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [treeEditingDrawing, setTreeEditingDrawing] = useState<DrawingObject | null>(null);
+  const [quickIntervalInput, setQuickIntervalInput] = useState<string | null>(null);
+  const [indicatorSearch, setIndicatorSearch] = useState('');
+  const [indicatorCat, setIndicatorCat] = useState<string>('ALL');
+
+  const [editingIndicator, setEditingIndicator] = useState<IndicatorConfig | null>(null);
+  const [layoutNameInput, setLayoutNameInput] = useState('');
+  const [layoutMessage, setLayoutMessage] = useState<string | null>(null);
+
+  const activePane = activeLayout.panes[selectedPaneIdx] || activeLayout.panes[0];
+
+  const toggleFavoriteTool = (tool: DrawingToolType) => {
+    setFavoriteTools((prev) => {
+      const next = prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool];
+      try {
+        localStorage.setItem('sbt_fav_tools', JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const cycleMagnetMode = () => {
+    setMagnetMode((m) => (m === 'off' ? 'weak' : m === 'weak' ? 'strong' : 'off'));
+  };
+
+  const drawingsSnapshotRef = useRef<DrawingObject[]>(drawings);
+  useEffect(() => {
+    // Push to undo stack whenever user mutates drawings (ignoring identical references)
+    if (drawingsSnapshotRef.current !== drawings && drawingsSnapshotRef.current.length !== drawings.length) {
+      setUndoStack((prev) => [...prev.slice(-24), drawingsSnapshotRef.current]);
+      setRedoStack([]);
+    }
+    drawingsSnapshotRef.current = drawings;
+  }, [drawings]);
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, drawings]);
+    drawingsSnapshotRef.current = prev;
+    saveDrawings(prev);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, drawings]);
+    drawingsSnapshotRef.current = next;
+    saveDrawings(next);
+  };
+
+  // Bar Replay auto-step timer
+  useEffect(() => {
+    if (!replayActive || !replayPlaying) return;
+    const id = setInterval(() => {
+      setReplayLimit((n) => {
+        if (n >= replayTotalBars) {
+          setReplayPlaying(false);
+          return replayTotalBars;
+        }
+        return n + 1;
+      });
+    }, replaySpeedMs);
+    return () => clearInterval(id);
+  }, [replayActive, replayPlaying, replaySpeedMs, replayTotalBars]);
+
+  const jumpReplayToDate = (dateStr: string) => {
+    const ms = new Date(dateStr).getTime();
+    if (!Number.isFinite(ms)) return;
+    setReplayPlaying(false);
+    setReplaySelectMode(false);
+    setReplayNote(null);
+    setReplayEndTime(Math.floor(ms / 1000));
+  };
+
+  const parseQuickInterval = (raw: string): Timeframe | null => {
+    const t = raw.trim().toLowerCase();
+    const map: Record<string, Timeframe> = {
+      '1s': '1s', '5s': '5s', '15s': '15s', '30s': '30s',
+      '1': '1m', '1m': '1m', '3': '3m', '3m': '3m', '5': '5m', '5m': '5m',
+      '15': '15m', '15m': '15m', '30': '30m', '30m': '30m', '45': '45m', '45m': '45m',
+      '60': '1h', '1h': '1h', '120': '2h', '2h': '2h', '240': '4h', '4h': '4h',
+      'd': '1D', '1d': '1D', 'w': '1W', '1w': '1W', 'm': '1M', '1mo': '1M',
+    };
+    if (raw.trim() === '1M') return '1M';
+    return map[t] || null;
+  };
+
+  // TradingView Keyboard Shortcuts (Alt+T/H/V/J/C/F/R/A, Ctrl+Z, Ctrl+Y, Esc, Quick Interval 1-9/,)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        const c = e.code;
+        if (k === 't' || c === 'KeyT') { e.preventDefault(); setActiveTool('trendline'); }
+        else if (k === 'h' || c === 'KeyH') { e.preventDefault(); setActiveTool('horizontal'); }
+        else if (k === 'v' || c === 'KeyV') { e.preventDefault(); setActiveTool('vertical'); }
+        else if (k === 'j' || c === 'KeyJ') { e.preventDefault(); setActiveTool('horizontal_ray'); }
+        else if (k === 'c' || c === 'KeyC') { e.preventDefault(); setActiveTool('cross_line'); }
+        else if (k === 'f' || c === 'KeyF') { e.preventDefault(); setActiveTool('fibonacci'); }
+        else if (k === 'r' || c === 'KeyR') { e.preventDefault(); setResetViewTrigger((n) => n + 1); }
+        else if (k === 'a' || c === 'KeyA') {
+          e.preventDefault();
+          const q = quotes[activePane.symbol];
+          if (q?.price) handleQuickAlert(activePane.symbol, q.price);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'z' || e.code === 'KeyZ')) {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || e.code === 'KeyY')) {
+        e.preventDefault();
+        handleRedo();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (/^[1-9]$/.test(e.key) || e.key === ',')) {
+        e.preventDefault();
+        setQuickIntervalInput(e.key === ',' ? '' : e.key);
+      } else if (e.key === 'Escape') {
+        if (quickIntervalInput !== null) setQuickIntervalInput(null);
+        else if (replaySelectMode) setReplaySelectMode(false);
+        else if (activeTool !== 'cursor') setActiveTool('cursor');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTool, undoStack, redoStack, drawings, activePane.symbol, quotes, quickIntervalInput, replaySelectMode]);
+
+  const updatePane = (idx: number, patch: Partial<ChartPaneState>) => {
+    const nextPanes = activeLayout.panes.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+    setActiveLayout({ ...activeLayout, panes: nextPanes, updatedAt: new Date().toISOString() });
+  };
+
+  const handleGridChange = (grid: LayoutGrid) => {
+    if (!limits.allowMultiLayout && grid !== '1x1') {
+      setLayoutMessage('Split layouts require PRO or INSTITUTIONAL tier.');
+      return;
+    }
+    const nextPanes = buildPanesForGrid(grid, activeLayout.panes);
+    setActiveLayout({ ...activeLayout, grid, panes: nextPanes, updatedAt: new Date().toISOString() });
+    setSelectedPaneIdx(0);
+    setLayoutMessage(null);
+  };
+
+  const handleAddIndicator = (id: IndicatorConfig['id']) => {
+    if (activePane.indicators.length >= limits.maxIndicators) {
+      setLayoutMessage(`Current tier allows max ${limits.maxIndicators} indicators per pane.`);
+      return;
+    }
+    const inst = createIndicatorInstance(id);
+    updatePane(selectedPaneIdx, { indicators: [...activePane.indicators, inst] });
+    setIndicatorModalOpen(false);
+  };
+
+  const handleSaveIndicator = (updated: IndicatorConfig) => {
+    const next = activePane.indicators.map((i) =>
+      i.instanceId === updated.instanceId ? updated : i
+    );
+    updatePane(selectedPaneIdx, { indicators: next });
+    setEditingIndicator(null);
+  };
+
+  const handleToggleIndicatorVisibility = (idx: number, instanceId: string) => {
+    const pane = activeLayout.panes[idx];
+    if (!pane) return;
+    const next = pane.indicators.map((i) =>
+      i.instanceId === instanceId ? { ...i, visible: !i.visible } : i
+    );
+    updatePane(idx, { indicators: next });
+  };
+
+  const handleSaveLayoutTemplate = async () => {
+    const name = layoutNameInput.trim() || activeLayout.name || `Template ${layouts.length + 1}`;
+    const saved: SavedChartLayout = {
+      ...activeLayout,
+      id: activeLayout.id.startsWith('layout_') ? activeLayout.id : `layout_${Date.now()}`,
+      name,
+      updatedAt: new Date().toISOString(),
+    };
+    const exists = layouts.some((l) => l.id === saved.id);
+    const nextLayouts = exists ? layouts.map((l) => (l.id === saved.id ? saved : l)) : [saved, ...layouts];
+    await saveLayouts(nextLayouts);
+    setActiveLayout(saved);
+    setLayoutNameInput('');
+    setLayoutMessage(`Saved template "${name}"`);
+  };
+
+  const handleQuickAlert = async (symbol: string, currentPrice: number) => {
+    const target = Number((currentPrice * 1.002).toFixed(2));
+    await saveAlerts([
+      {
+        id: `alert_${Date.now()}`,
+        type: 'PRICE',
+        symbol,
+        condition: 'ABOVE',
+        targetValue: target,
+        message: `${symbol} crossed ${target}`,
+        channels: ['web', 'browser'],
+        active: true,
+        triggered: false,
+        createdAt: new Date().toISOString(),
+      },
+      ...alerts,
+    ]);
+    pushNotification({
+      title: `Price Alert Created: ${symbol}`,
+      body: `Will notify when ${symbol} trades above ${target}`,
+      severity: 'success',
+    });
+    setLayoutMessage(`Alert armed for ${symbol} @ ${target}`);
+  };
+
+  const filteredIndicators = useMemo(() => {
+    return INDICATOR_CATALOG.filter((item) => {
+      const matchCat = indicatorCat === 'ALL' || item.category === indicatorCat;
+      const matchText =
+        !indicatorSearch.trim() ||
+        item.name.toLowerCase().includes(indicatorSearch.toLowerCase()) ||
+        item.id.toLowerCase().includes(indicatorSearch.toLowerCase());
+      return matchCat && matchText;
+    });
+  }, [indicatorCat, indicatorSearch]);
+
+  const gridClass =
+    activeLayout.grid === '1x1'
+      ? 'grid-cols-1'
+      : activeLayout.grid === '2x1'
+      ? 'grid-cols-1 lg:grid-cols-2'
+      : activeLayout.grid === '1x2'
+      ? 'grid-cols-1'
+      : 'grid-cols-1 lg:grid-cols-2';
+
+  const paneHeight = activeLayout.grid === '1x1' ? (fullscreen ? 740 : 580) : 360;
+
+  return (
+    <div className={fullscreen ? 'fixed inset-0 z-50 bg-black p-2.5 overflow-y-auto space-y-2' : 'space-y-2.5'}>
+      {/* Top Management Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A0E17] border border-slate-800/90 rounded-lg px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
+          <label className="text-xs text-slate-400 flex items-center gap-2">
+            <span>Pair</span>
+            <select
+              aria-label="Select chart instrument"
+              value={activePane.symbol}
+              onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
+              className="bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
+            >
+              {(
+                [
+                  ['COMMODITIES', 'Commodities & Metals'],
+                  ['CRYPTO', 'Crypto 24/7 (Binance Spot)'],
+                  ['FOREX', 'Forex Majors'],
+                  ['INDICES', 'Global Indices'],
+                  ['BONDS', 'Bonds & Yields'],
+                  ['STOCKS', 'Global & IDX Stocks'],
+                ] as const
+              ).map(([assetClass, label]) => (
+                <optgroup key={assetClass} label={label} className="bg-[#0D131F] text-amber-400">
+                  {INSTRUMENTS.filter((i) => i.assetClass === assetClass).map((i) => (
+                    <option key={i.symbol} value={i.symbol} className="bg-[#131B2B] text-slate-100">
+                      {i.symbol} — {i.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+
+          {/* TradingView Replay + Undo/Redo Strip */}
+          <div className="flex items-center gap-1 bg-[#111722] p-1 rounded border border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setReplayActive((a) => {
+                  const next = !a;
+                  if (!next) {
+                    setReplayEndTime(null);
+                    setReplayNote(null);
+                  }
+                  return next;
+                });
+                setReplayPlaying(false);
+                setReplaySelectMode(false);
+                setReplayLimit(80);
+              }}
+              className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors ${
+                replayActive ? 'bg-[#2962FF] text-white font-semibold' : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Bar Replay Mode (Bebas Pilih Tanggal & Tahun)"
+            >
+              <Rewind className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Replay</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              aria-label="Undo drawing"
+              title="Undo (Ctrl+Z)"
+              className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              aria-label="Redo drawing"
+              title="Redo (Ctrl+Y)"
+              className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Split-Screen Layout Switcher */}
+          <div className="flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
+            <LayoutGridIcon className="w-3.5 h-3.5 text-slate-400 mx-1" />
+            {(['1x1', '2x1', '1x2', '2x2'] as LayoutGrid[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => handleGridChange(g)}
+                className={`px-2 py-1 text-xs font-mono rounded transition-colors ${
+                  activeLayout.grid === g
+                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Load saved chart template"
+            value={activeLayout.id}
+            onChange={(e) => {
+              const found = layouts.find((l) => l.id === e.target.value);
+              if (found) setActiveLayout(found);
+            }}
+            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 max-w-[160px]"
+          >
+            {layouts.map((l) => (
+              <option key={l.id} value={l.id}>
+                Template: {l.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            placeholder="Template name..."
+            value={layoutNameInput}
+            onChange={(e) => setLayoutNameInput(e.target.value)}
+            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 w-28 focus:outline-none focus:border-amber-500 hidden sm:block"
+          />
+          <button
+            type="button"
+            onClick={handleSaveLayoutTemplate}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Save
+          </button>
+
+          <button
+            type="button"
+            aria-label={fullscreen ? 'Exit Enlarged Fullscreen' : 'Enlarge Chart Fullscreen'}
+            onClick={() => setFullscreen((f) => !f)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#131B2B] border border-slate-700 text-amber-400 hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            <span>{fullscreen ? 'Exit Expand' : 'Expand'}</span>
+          </button>
+        </div>
+      </div>
+
+      {layoutMessage && (
+        <div className="flex items-center justify-between bg-[#0D131F] border border-amber-500/40 text-amber-300 text-xs px-3 py-2 rounded">
+          <span>{layoutMessage}</span>
+          <button type="button" onClick={() => setLayoutMessage(null)} className="text-slate-400 hover:text-slate-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {replayActive && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1E222D] border border-[#2962FF]/60 text-slate-100 text-xs px-3 py-2 rounded-lg">
+          <div className="flex flex-wrap items-center gap-2 font-mono">
+            <Rewind className="w-3.5 h-3.5 text-[#60A5FA]" />
+            <span className="font-semibold">Bar Replay</span>
+            <span className="text-slate-400">· Bar #{replayLimit}/{replayTotalBars}</span>
+            {replayNote && (
+              <span className="text-amber-300 text-[11px] font-sans bg-amber-950/50 border border-amber-500/30 px-2 py-0.5 rounded">
+                {replayNote}
+              </span>
+            )}
+          </div>
+
+          {/* Free Date & Year Historical Jump Controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="datetime-local"
+              aria-label="Pilih tanggal dan tahun replay"
+              min="2000-01-01T00:00"
+              max="2026-12-31T23:59"
+              value={replayDateInput}
+              onChange={(e) => setReplayDateInput(e.target.value)}
+              className="bg-[#131722] border border-slate-600 rounded px-2 py-1 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-[#2962FF]"
+            />
+            <button
+              type="button"
+              onClick={() => jumpReplayToDate(replayDateInput)}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px]"
+              title="Muat data historis tepat pada tanggal & tahun pilihan"
+            >
+              Loncat Tanggal
+            </button>
+            <div className="flex flex-wrap items-center gap-1 bg-[#131722] border border-slate-700 rounded p-0.5 font-mono text-[10px]">
+              {[
+                ['2018', '2018-06-15T12:00'],
+                ['2020', '2020-03-16T12:00'],
+                ['2022', '2022-11-09T12:00'],
+                ['2023', '2023-06-15T12:00'],
+                ['2024', '2024-04-15T12:00'],
+                ['2025', '2025-02-01T12:00'],
+              ].map(([yr, iso]) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => {
+                    setReplayDateInput(iso);
+                    jumpReplayToDate(iso);
+                  }}
+                  className="px-1.5 py-0.5 rounded text-slate-300 hover:text-white hover:bg-slate-800"
+                >
+                  {yr}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReplayPlaying(false);
+                setReplaySelectMode((s) => !s);
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                replaySelectMode ? 'bg-amber-500 text-slate-950 font-semibold' : 'bg-[#2A2E39] hover:bg-slate-700'
+              }`}
+              title="Jump to Bar (Scissors): click any candle on chart"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span>{replaySelectMode ? 'Klik Candle...' : 'Pilih Bar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReplayLimit((n) => Math.max(15, n - 5))}
+              className="px-2 py-1 rounded bg-[#2A2E39] hover:bg-slate-700"
+              title="Mundur 5 Bar"
+            >
+              -5
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReplaySelectMode(false);
+                setReplayPlaying((p) => !p);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#2962FF] hover:bg-blue-500 text-white font-medium"
+            >
+              {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {replayPlaying ? 'Pause' : 'Play'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReplayLimit((n) => Math.min(replayTotalBars, n + 1))}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#2A2E39] hover:bg-slate-700"
+              title="Maju 1 Bar"
+            >
+              <StepForward className="w-3.5 h-3.5" />
+              Step
+            </button>
+            <button
+              type="button"
+              onClick={() => setReplayLimit((n) => Math.min(replayTotalBars, n + 5))}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#2A2E39] hover:bg-slate-700"
+              title="Maju 5 Bar"
+            >
+              <FastForward className="w-3.5 h-3.5" />
+            </button>
+            <div className="inline-flex items-center rounded bg-[#131722] border border-slate-700 p-0.5 font-mono text-[11px]">
+              {([
+                ['1x', 650],
+                ['2x', 325],
+                ['5x', 140],
+              ] as const).map(([label, ms]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setReplaySpeedMs(ms)}
+                  className={`px-1.5 py-0.5 rounded ${
+                    replaySpeedMs === ms ? 'bg-[#2962FF] text-white font-semibold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setReplayPlaying(false);
+                setReplaySelectMode(false);
+                setReplayEndTime(null);
+                setReplayNote(null);
+                setReplayLimit(80);
+              }}
+              className="p-1 rounded bg-[#2A2E39] hover:bg-slate-700"
+              title="Reset ke Data Terbaru"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReplayPlaying(false);
+                setReplaySelectMode(false);
+                setReplayEndTime(null);
+                setReplayNote(null);
+                setReplayActive(false);
+              }}
+              className="px-2 py-1 rounded text-rose-300 hover:bg-rose-950/50"
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace: TradingView Nested Left Drawing Rail + Multi-Pane Chart Grid */}
+      <div className="flex gap-2 items-start">
+        <TradingViewDrawingRail
+          activeTool={activeTool}
+          onSelectTool={setActiveTool}
+          onZoomIn={() => setZoomTrigger((z) => z + 1)}
+          magnetMode={magnetMode}
+          onCycleMagnet={cycleMagnetMode}
+          stayInDrawingMode={stayInDrawingMode}
+          onToggleStayInDrawingMode={() => setStayInDrawingMode((s) => !s)}
+          drawingsLocked={drawingsLocked}
+          onToggleLockDrawings={() => setDrawingsLocked((l) => !l)}
+          drawingsHidden={drawingsHidden}
+          onToggleHideDrawings={() => setDrawingsHidden((h) => !h)}
+          favoriteTools={favoriteTools}
+          onToggleFavorite={toggleFavoriteTool}
+          showFavoritesBar={showFavoritesBar}
+          onToggleShowFavoritesBar={() => setShowFavoritesBar((v) => !v)}
+          onClearDrawings={() => {
+            saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
+            setSelectedDrawingId(null);
+          }}
+        />
+
+        {/* Chart Panes Grid */}
+        <div className={`flex-1 grid ${gridClass} gap-2.5 min-w-0`}>
+          {activeLayout.panes.map((pane, idx) => (
+            <div
+              key={pane.paneId}
+              onClick={() => setSelectedPaneIdx(idx)}
+              className={`rounded-lg transition-colors ${
+                selectedPaneIdx === idx && activeLayout.panes.length > 1
+                  ? 'ring-1 ring-amber-500/60'
+                  : ''
+              }`}
+            >
+              <ChartPane
+                pane={pane}
+                activeTool={selectedPaneIdx === idx ? activeTool : 'cursor'}
+                magnetMode={magnetMode}
+                stayInDrawingMode={stayInDrawingMode}
+                drawingsLocked={drawingsLocked}
+                drawingsHidden={drawingsHidden}
+                favoriteTools={favoriteTools}
+                showFavoritesBar={showFavoritesBar}
+                onSelectTool={setActiveTool}
+                onHideFavoritesBar={() => setShowFavoritesBar(false)}
+                zoomTrigger={selectedPaneIdx === idx ? zoomTrigger : 0}
+                resetViewTrigger={selectedPaneIdx === idx ? resetViewTrigger : 0}
+                replayLimit={replayActive && selectedPaneIdx === idx ? replayLimit : null}
+                replayEndTime={replayActive && selectedPaneIdx === idx ? replayEndTime : null}
+                replaySelectMode={replayActive && selectedPaneIdx === idx && replaySelectMode}
+                onSelectReplayBar={(barIdx) => {
+                  setReplayLimit(barIdx);
+                  setReplaySelectMode(false);
+                  setReplayPlaying(false);
+                }}
+                onReplayHistoryLoaded={(cutoffIdx, totalBars, effectiveTf) => {
+                  if (selectedPaneIdx !== idx) return;
+                  setReplayTotalBars(totalBars);
+                  if (replayEndTime) {
+                    setReplayLimit(cutoffIdx);
+                    if (effectiveTf && effectiveTf !== pane.timeframe) {
+                      setReplayNote(`Auto-adjusted historis: ${effectiveTf}`);
+                    }
+                  }
+                }}
+                externalSelectedDrawingId={selectedPaneIdx === idx ? selectedDrawingId : undefined}
+                onSelectedDrawingChange={setSelectedDrawingId}
+                onOpenObjectTree={() => {
+                  setSelectedPaneIdx(idx);
+                  setObjectTreeOpen(true);
+                }}
+                isExpanded={fullscreen}
+                onToggleExpand={() => setFullscreen((f) => !f)}
+                onToolComplete={() => setActiveTool('cursor')}
+                onUpdatePane={(patch) => updatePane(idx, patch)}
+                onOpenIndicators={() => {
+                  setSelectedPaneIdx(idx);
+                  setIndicatorModalOpen(true);
+                }}
+                onOpenColors={() => setColorModalOpen(true)}
+                onEditIndicator={(ind) => {
+                  setSelectedPaneIdx(idx);
+                  setEditingIndicator(ind);
+                }}
+                onToggleIndicatorVisibility={(instanceId) => handleToggleIndicatorVisibility(idx, instanceId)}
+                onRemoveIndicator={(instanceId) => {
+                  const next = pane.indicators.filter((i) => i.instanceId !== instanceId);
+                  updatePane(idx, { indicators: next });
+                }}
+                onQuickAlert={handleQuickAlert}
+                compact={activeLayout.panes.length > 1}
+                height={paneHeight}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Technical Indicators Library Modal */}
+      {indicatorModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-label="Technical Indicators Library">
+          <div className="w-full max-w-2xl bg-[#0D131F] border border-slate-700 rounded-lg overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+              <h3 className="font-display text-base font-semibold text-slate-100">
+                Technical Indicators &amp; Institutional SMC ({INDICATOR_CATALOG.length})
+              </h3>
+              <button
+                type="button"
+                aria-label="Close indicators modal"
+                onClick={() => setIndicatorModalOpen(false)}
+                className="text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={indicatorSearch}
+                    onChange={(e) => setIndicatorSearch(e.target.value)}
+                    placeholder="Search EMA, Supertrend, RSI, Order Blocks, Volume Profile..."
+                    className="w-full bg-[#131B2B] border border-slate-700 rounded pl-9 pr-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
+                  {['ALL', 'Trend', 'Momentum', 'Volatility', 'Volume', 'Structure & SMC'].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setIndicatorCat(cat)}
+                      className={`px-2.5 py-1 text-xs rounded transition-colors ${
+                        indicatorCat === cat ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/70 border border-slate-800 rounded">
+                {filteredIndicators.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-[#131B2B]">
+                    <div>
+                      <div className="text-sm font-medium text-slate-100">{item.name}</div>
+                      <div className="text-xs text-slate-400">
+                        {item.category} · {item.placement} · {item.description}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddIndicator(item.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white rounded shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TradingView-style Indicator Inputs & Style Modal */}
+      <IndicatorEditorModal
+        indicator={editingIndicator}
+        onClose={() => setEditingIndicator(null)}
+        onSave={handleSaveIndicator}
+      />
+
+      {/* Chart Colors & Appearance Customization Modal */}
+      <ChartColorModal
+        open={colorModalOpen}
+        appearance={chartAppearance}
+        onClose={() => setColorModalOpen(false)}
+        onSave={saveChartAppearance}
+      />
+
+      {/* TradingView Object Tree Panel */}
+      <ObjectTreeModal
+        open={objectTreeOpen}
+        symbol={activePane.symbol}
+        indicators={activePane.indicators}
+        drawings={drawings.filter((d) => d.symbol === activePane.symbol)}
+        selectedDrawingId={selectedDrawingId}
+        onClose={() => setObjectTreeOpen(false)}
+        onSelectDrawing={(id) => setSelectedDrawingId(id)}
+        onEditDrawing={(drw) => setTreeEditingDrawing(drw)}
+        onToggleDrawingVisibility={(drw) =>
+          saveDrawings(
+            drawings.map((d) =>
+              d.id === drw.id ? { ...d, visible: d.visible === false ? true : false } : d
+            )
+          )
+        }
+        onToggleDrawingLock={(drw) =>
+          saveDrawings(
+            drawings.map((d) => (d.id === drw.id ? { ...d, locked: !d.locked } : d))
+          )
+        }
+        onReorderDrawing={(id, dir) =>
+          saveDrawings(reorderDrawingZOrder(drawings, id, dir))
+        }
+        onDeleteDrawing={(id) => {
+          saveDrawings(drawings.filter((d) => d.id !== id));
+          if (selectedDrawingId === id) setSelectedDrawingId(null);
+        }}
+        onEditIndicator={(ind) => setEditingIndicator(ind)}
+        onToggleIndicatorVisibility={(instanceId) =>
+          handleToggleIndicatorVisibility(selectedPaneIdx, instanceId)
+        }
+        onRemoveIndicator={(instanceId) => {
+          const next = activePane.indicators.filter((i) => i.instanceId !== instanceId);
+          updatePane(selectedPaneIdx, { indicators: next });
+        }}
+      />
+
+      <DrawingSettingsModal
+        drawing={treeEditingDrawing}
+        decimals={getInstrument(activePane.symbol).decimals}
+        onClose={() => setTreeEditingDrawing(null)}
+        onSave={(updated) =>
+          saveDrawings(drawings.map((d) => (d.id === updated.id ? updated : d)))
+        }
+      />
+
+      {/* TradingView Quick Interval Jump Popup (triggered by typing numbers 1-9 or ,) */}
+      {quickIntervalInput !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55"
+          role="dialog"
+          aria-label="Change Interval"
+          onMouseDown={() => setQuickIntervalInput(null)}
+        >
+          <div
+            className="bg-[#1E222D] border border-slate-600 rounded-lg px-5 py-4 shadow-2xl w-72 text-center space-y-2"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+              Change Interval
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={quickIntervalInput}
+              placeholder="e.g. 5, 15, 60, 4h, D, W"
+              onChange={(e) => setQuickIntervalInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const tf = parseQuickInterval(quickIntervalInput);
+                  if (tf) updatePane(selectedPaneIdx, { timeframe: tf });
+                  setQuickIntervalInput(null);
+                } else if (e.key === 'Escape') {
+                  setQuickIntervalInput(null);
+                }
+              }}
+              className="w-full bg-[#131722] border border-[#2962FF] rounded px-3 py-2 text-center font-mono text-lg font-bold text-white focus:outline-none"
+            />
+            <div className="text-[11px] text-slate-400">
+              Press Enter to apply · Esc to cancel
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

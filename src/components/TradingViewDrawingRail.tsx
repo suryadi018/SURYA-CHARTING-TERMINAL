@@ -1,0 +1,473 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowUpRight,
+  Brush,
+  ChevronRight,
+  Circle,
+  Crosshair,
+  Eraser,
+  Eye,
+  EyeOff,
+  GitFork,
+  Highlighter,
+  Lock,
+  Magnet,
+  Maximize,
+  MessageSquare,
+  Minus,
+  MousePointer,
+  MoveHorizontal,
+  MoveVertical,
+  PenTool,
+  Plus,
+  Ruler,
+  Shapes,
+  SlidersHorizontal,
+  Smile,
+  Square,
+  Star,
+  Tag,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Triangle,
+  Type,
+  Unlock,
+  Waves,
+  ZoomIn,
+} from 'lucide-react';
+import type { DrawingToolType, MagnetMode } from '../types/terminal';
+
+interface SubToolItem {
+  id: DrawingToolType;
+  label: string;
+  shortcut?: string;
+  icon: React.ReactNode;
+}
+
+interface ToolGroup {
+  groupId: string;
+  label: string;
+  items: SubToolItem[];
+}
+
+const TOOL_GROUPS: ToolGroup[] = [
+  {
+    groupId: 'cursors',
+    label: 'Cursors',
+    items: [
+      { id: 'cursor', label: 'Cross', icon: <Crosshair className="w-4 h-4" /> },
+      { id: 'dot', label: 'Dot', icon: <Circle className="w-3.5 h-3.5" /> },
+      { id: 'arrow_cursor', label: 'Arrow', icon: <MousePointer className="w-4 h-4" /> },
+      { id: 'h_cursor', label: 'Horizontal cursor', icon: <MoveHorizontal className="w-4 h-4" /> },
+      { id: 'v_cursor', label: 'Vertical cursor', icon: <MoveVertical className="w-4 h-4" /> },
+      { id: 'eraser', label: 'Eraser', icon: <Eraser className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'trendlines',
+    label: 'Trend Line Tools',
+    items: [
+      { id: 'trendline', label: 'Trend Line', shortcut: 'Alt + T', icon: <TrendingUp className="w-4 h-4" /> },
+      { id: 'ray', label: 'Ray', icon: <ArrowUpRight className="w-4 h-4" /> },
+      { id: 'info_line', label: 'Info Line', icon: <Activity className="w-4 h-4" /> },
+      { id: 'extended_line', label: 'Extended Line', icon: <Maximize className="w-4 h-4" /> },
+      { id: 'trend_angle', label: 'Trend Angle', icon: <TrendingUp className="w-4 h-4" /> },
+      { id: 'horizontal', label: 'Horizontal Line', shortcut: 'Alt + H', icon: <Minus className="w-4 h-4" /> },
+      { id: 'horizontal_ray', label: 'Horizontal Ray', shortcut: 'Alt + J', icon: <MoveHorizontal className="w-4 h-4" /> },
+      { id: 'vertical', label: 'Vertical Line', shortcut: 'Alt + V', icon: <MoveVertical className="w-4 h-4" /> },
+      { id: 'cross_line', label: 'Cross Line', shortcut: 'Alt + C', icon: <Plus className="w-4 h-4" /> },
+      { id: 'parallel_channel', label: 'Parallel Channel', icon: <SlidersHorizontal className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'fibonacci',
+    label: 'Gann and Fibonacci Tools',
+    items: [
+      { id: 'fibonacci', label: 'Fib Retracement', shortcut: 'Alt + F', icon: <SlidersHorizontal className="w-4 h-4" /> },
+      { id: 'fib_extension', label: 'Trend-Based Fib Extension', icon: <TrendingUp className="w-4 h-4" /> },
+      { id: 'fib_timezone', label: 'Fib Time Zone', icon: <MoveVertical className="w-4 h-4" /> },
+      { id: 'pitchfork', label: 'Pitchfork', icon: <GitFork className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'patterns',
+    label: 'Patterns',
+    items: [
+      { id: 'xabcd', label: 'XABCD Pattern', icon: <Shapes className="w-4 h-4" /> },
+      { id: 'elliott_impulse', label: 'Elliott Impulse Wave (12345)', icon: <Waves className="w-4 h-4" /> },
+      { id: 'elliott_abc', label: 'Elliott Correction Wave (ABC)', icon: <Waves className="w-4 h-4" /> },
+      { id: 'head_shoulders', label: 'Head and Shoulders', icon: <Activity className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'forecasting',
+    label: 'Prediction and Measurement',
+    items: [
+      { id: 'long_position', label: 'Long Position', icon: <TrendingUp className="w-4 h-4 text-emerald-400" /> },
+      { id: 'short_position', label: 'Short Position', icon: <TrendingDown className="w-4 h-4 text-rose-400" /> },
+      { id: 'price_range', label: 'Price Range', icon: <MoveVertical className="w-4 h-4" /> },
+      { id: 'date_range', label: 'Date Range', icon: <MoveHorizontal className="w-4 h-4" /> },
+      { id: 'date_price_range', label: 'Date and Price Range', icon: <Maximize className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'shapes',
+    label: 'Geometric Shapes & Brushes',
+    items: [
+      { id: 'brush', label: 'Brush', icon: <Brush className="w-4 h-4" /> },
+      { id: 'highlighter', label: 'Highlighter', icon: <Highlighter className="w-4 h-4" /> },
+      { id: 'rectangle', label: 'Rectangle', icon: <Square className="w-4 h-4" /> },
+      { id: 'circle', label: 'Circle', icon: <Circle className="w-4 h-4" /> },
+      { id: 'ellipse', label: 'Ellipse', icon: <Circle className="w-4 h-4" /> },
+      { id: 'triangle', label: 'Triangle', icon: <Triangle className="w-4 h-4" /> },
+      { id: 'arrow', label: 'Arrow', icon: <ArrowUpRight className="w-4 h-4" /> },
+      { id: 'path', label: 'Path', icon: <PenTool className="w-4 h-4" /> },
+    ],
+  },
+  {
+    groupId: 'annotations',
+    label: 'Annotation Tools',
+    items: [
+      { id: 'text', label: 'Text', icon: <Type className="w-4 h-4" /> },
+      { id: 'callout', label: 'Callout', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'price_label', label: 'Price Label', icon: <Tag className="w-4 h-4" /> },
+      { id: 'emoji', label: 'Sticker / Emoji', icon: <Smile className="w-4 h-4" /> },
+    ],
+  },
+];
+
+export function getToolIcon(tool: DrawingToolType): React.ReactNode {
+  if (tool === 'measure') return <Ruler className="w-4 h-4" />;
+  for (const grp of TOOL_GROUPS) {
+    const found = grp.items.find((i) => i.id === tool);
+    if (found) return found.icon;
+  }
+  return <TrendingUp className="w-4 h-4" />;
+}
+
+interface TradingViewDrawingRailProps {
+  activeTool: DrawingToolType;
+  onSelectTool: (tool: DrawingToolType) => void;
+  onZoomIn: () => void;
+  magnetMode: MagnetMode;
+  onCycleMagnet: () => void;
+  stayInDrawingMode: boolean;
+  onToggleStayInDrawingMode: () => void;
+  drawingsLocked: boolean;
+  onToggleLockDrawings: () => void;
+  drawingsHidden: boolean;
+  onToggleHideDrawings: () => void;
+  favoriteTools: DrawingToolType[];
+  onToggleFavorite: (tool: DrawingToolType) => void;
+  showFavoritesBar: boolean;
+  onToggleShowFavoritesBar: () => void;
+  onClearDrawings: () => void;
+}
+
+export function TradingViewDrawingRail({
+  activeTool,
+  onSelectTool,
+  onZoomIn,
+  magnetMode,
+  onCycleMagnet,
+  stayInDrawingMode,
+  onToggleStayInDrawingMode,
+  drawingsLocked,
+  onToggleLockDrawings,
+  drawingsHidden,
+  onToggleHideDrawings,
+  favoriteTools,
+  onToggleFavorite,
+  showFavoritesBar,
+  onToggleShowFavoritesBar,
+  onClearDrawings,
+}: TradingViewDrawingRailProps) {
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [lastSelectedPerGroup, setLastSelectedPerGroup] = useState<Record<string, DrawingToolType>>({
+    cursors: 'cursor',
+    trendlines: 'trendline',
+    fibonacci: 'fibonacci',
+    patterns: 'xabcd',
+    forecasting: 'long_position',
+    shapes: 'rectangle',
+    annotations: 'text',
+  });
+  const railRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (railRef.current && !railRef.current.contains(e.target as Node)) {
+        setOpenGroup(null);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  // Sync activeTool to its parent group icon
+  useEffect(() => {
+    for (const grp of TOOL_GROUPS) {
+      if (grp.items.some((i) => i.id === activeTool)) {
+        setLastSelectedPerGroup((prev) => ({ ...prev, [grp.groupId]: activeTool }));
+        break;
+      }
+    }
+  }, [activeTool]);
+
+  const handleGroupClick = (grp: ToolGroup) => {
+    const remembered = lastSelectedPerGroup[grp.groupId] || grp.items[0].id;
+    const isGroupCurrentlyActive = grp.items.some((i) => i.id === activeTool);
+    if (isGroupCurrentlyActive) {
+      setOpenGroup((prev) => (prev === grp.groupId ? null : grp.groupId));
+    } else {
+      onSelectTool(remembered);
+      setOpenGroup(null);
+    }
+  };
+
+  return (
+    <aside
+      ref={railRef}
+      aria-label="TradingView drawing tools"
+      className="relative z-50 flex flex-col items-center gap-0.5 bg-[#0A0D14] border border-slate-800/90 rounded-lg py-2 px-1 shrink-0 select-none"
+    >
+      {TOOL_GROUPS.map((grp, idx) => {
+        const currentToolId = lastSelectedPerGroup[grp.groupId] || grp.items[0].id;
+        const currentItem = grp.items.find((i) => i.id === currentToolId) || grp.items[0];
+        const isActive = grp.items.some((i) => i.id === activeTool);
+        const isOpen = openGroup === grp.groupId;
+
+        return (
+          <React.Fragment key={grp.groupId}>
+            <div className="relative group/rail flex items-center">
+              <button
+                type="button"
+                aria-label={currentItem.label}
+                title={`${currentItem.label} (click arrow for more ${grp.label})`}
+                onClick={() => handleGroupClick(grp)}
+                className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+                  isActive
+                    ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+                }`}
+              >
+                {currentItem.icon}
+              </button>
+
+              {/* Tiny TradingView Submenu Flyout Arrow */}
+              <button
+                type="button"
+                aria-label={`Open ${grp.label} menu`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenGroup((prev) => (prev === grp.groupId ? null : grp.groupId));
+                }}
+                className="absolute -right-1 bottom-0.5 w-3.5 h-3.5 flex items-center justify-center text-slate-500 hover:text-slate-100 opacity-80 hover:opacity-100"
+              >
+                <ChevronRight className="w-2.5 h-2.5" />
+              </button>
+
+              {/* Nested TradingView Popover Drawer */}
+              {isOpen && (
+                <div
+                  role="menu"
+                  aria-label={grp.label}
+                  className="absolute left-11 top-0 z-50 w-72 bg-[#1E222D] border border-slate-700/90 rounded-md shadow-2xl py-1.5"
+                >
+                  <div className="px-3 py-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400 border-b border-slate-700/60 mb-1">
+                    {grp.label}
+                  </div>
+                  <div className="max-h-72 overflow-y-auto">
+                    {grp.items.map((item) => {
+                      const selected = activeTool === item.id;
+                      const isFav = favoriteTools.includes(item.id);
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex items-center justify-between pr-1.5 transition-colors ${
+                            selected ? 'bg-[#2962FF]/20' : 'hover:bg-[#2A2E39]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setLastSelectedPerGroup((prev) => ({ ...prev, [grp.groupId]: item.id }));
+                              onSelectTool(item.id);
+                              setOpenGroup(null);
+                            }}
+                            className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-left ${
+                              selected ? 'text-[#60A5FA] font-medium' : 'text-slate-200'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span className="shrink-0 text-slate-300">{item.icon}</span>
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.shortcut && (
+                              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                                {item.shortcut}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            title={isFav ? `Remove ${item.label} from Favorites` : `Add ${item.label} to Favorites`}
+                            aria-label={`${isFav ? 'Unstar' : 'Star'} ${item.label}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleFavorite(item.id);
+                            }}
+                            className={`p-1 rounded transition-colors shrink-0 ${
+                              isFav ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
+                            }`}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-400' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+            {(idx === 0 || idx === 4 || idx === 6) && <div className="w-6 h-px bg-slate-800 my-1" />}
+          </React.Fragment>
+        );
+      })}
+
+      {/* Measure & Zoom */}
+      <button
+        type="button"
+        title="Measure (Ruler)"
+        aria-label="Measure"
+        onClick={() => {
+          setOpenGroup(null);
+          onSelectTool('measure');
+        }}
+        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          activeTool === 'measure'
+            ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        <Ruler className="w-4 h-4" />
+      </button>
+
+      <button
+        type="button"
+        title="Zoom In"
+        aria-label="Zoom in chart from toolbar"
+        onClick={onZoomIn}
+        className="w-9 h-8 rounded flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors"
+      >
+        <ZoomIn className="w-4 h-4" />
+      </button>
+
+      <div className="w-6 h-px bg-slate-800 my-1" />
+
+      {/* Weak / Strong Magnet Mode (Hold Ctrl for temporary toggle) */}
+      <button
+        type="button"
+        title={
+          magnetMode === 'strong'
+            ? 'Strong Magnet ON (Always snaps to OHLC · Click to turn Off)'
+            : magnetMode === 'weak'
+            ? 'Weak Magnet ON (Snaps near OHLC · Click for Strong)'
+            : 'Magnet Mode OFF (Click for Weak Magnet · Hold Ctrl to snap)'
+        }
+        aria-label={`Magnet mode: ${magnetMode}`}
+        onClick={onCycleMagnet}
+        className={`relative w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          magnetMode === 'strong'
+            ? 'bg-[#2962FF] text-white'
+            : magnetMode === 'weak'
+            ? 'bg-[#2962FF]/25 text-[#60A5FA] border border-[#2962FF]/60'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        <Magnet className="w-4 h-4" />
+        {magnetMode !== 'off' && (
+          <span className="absolute right-0.5 bottom-0.5 text-[8px] font-mono font-bold leading-none">
+            {magnetMode === 'strong' ? 'S' : 'W'}
+          </span>
+        )}
+      </button>
+
+      {/* Stay in Drawing Mode */}
+      <button
+        type="button"
+        title={stayInDrawingMode ? 'Stay in Drawing Mode ON' : 'Stay in Drawing Mode'}
+        aria-label="Toggle Stay in Drawing Mode"
+        onClick={onToggleStayInDrawingMode}
+        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          stayInDrawingMode
+            ? 'bg-[#2962FF]/25 text-[#2962FF] border border-[#2962FF]/50'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        <PenTool className="w-4 h-4" />
+      </button>
+
+      {/* Lock All Drawings */}
+      <button
+        type="button"
+        title={drawingsLocked ? 'Unlock All Drawings' : 'Lock All Drawings'}
+        aria-label="Toggle Lock All Drawings"
+        onClick={onToggleLockDrawings}
+        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          drawingsLocked
+            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        {drawingsLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+      </button>
+
+      {/* Hide All Drawings */}
+      <button
+        type="button"
+        title={drawingsHidden ? 'Show Drawings' : 'Hide All Drawings'}
+        aria-label="Toggle Hide Drawings"
+        onClick={onToggleHideDrawings}
+        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          drawingsHidden
+            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        {drawingsHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+      </button>
+
+      {/* Show / Hide Favorite Drawing Tools Floating Toolbar */}
+      <button
+        type="button"
+        title={showFavoritesBar ? 'Hide Favorite Drawing Tools Toolbar' : 'Show Favorite Drawing Tools Toolbar'}
+        aria-label="Toggle Favorite Drawing Tools Toolbar"
+        onClick={onToggleShowFavoritesBar}
+        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+          showFavoritesBar
+            ? 'bg-amber-500/15 text-amber-400 border border-amber-500/40'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        }`}
+      >
+        <Star className={`w-4 h-4 ${showFavoritesBar ? 'fill-amber-400' : ''}`} />
+      </button>
+
+      <div className="w-6 h-px bg-slate-800 my-1" />
+
+      {/* Remove Drawings */}
+      <button
+        type="button"
+        title="Remove All Drawings for Active Symbol"
+        aria-label="Clear drawings on active chart"
+        onClick={onClearDrawings}
+        className="w-9 h-8 rounded flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors"
+      >
+        <Trash2 className="w-4 h-4" />
+      </button>
+    </aside>
+  );
+}

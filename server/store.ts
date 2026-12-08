@@ -1,0 +1,467 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AppNotification,
+  ChartAppearance,
+  ChatThread,
+  DrawingObject,
+  PortfolioPosition,
+  SavedChartLayout,
+  SubscriptionTier,
+  TerminalAlert,
+  UserProfile,
+  Watchlist,
+} from '../src/types/terminal';
+import { DEFAULT_CHART_APPEARANCE } from '../src/lib/chartUtils';
+
+export interface StoredUser extends UserProfile {
+  passwordHash: string;
+  passwordSalt: string;
+  resetCode?: string;
+}
+
+export interface UserWorkspace {
+  watchlists: Watchlist[];
+  layouts: SavedChartLayout[];
+  chartAppearance: ChartAppearance;
+  drawings: DrawingObject[];
+  positions: PortfolioPosition[];
+  alerts: TerminalAlert[];
+  notifications: AppNotification[];
+  chatThreads: ChatThread[];
+  aiDailyUsage: { date: string; count: number };
+  notificationSettings: {
+    browserEnabled: boolean;
+    emailEnabled: boolean;
+    emailAddress: string;
+    telegramEnabled: boolean;
+    telegramChatId: string;
+  };
+}
+
+interface StoreData {
+  users: Record<string, StoredUser>;
+  workspaces: Record<string, UserWorkspace>;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const STORE_PATH = path.join(DATA_DIR, 'sbt-store.json');
+
+// Session signing secret read from env or ephemeral in-memory random bytes (per security guidelines)
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+export function getTierLimits(tier: SubscriptionTier) {
+  switch (tier) {
+    case 'FREE':
+      return {
+        maxIndicators: 3,
+        maxWatchlists: 1,
+        maxAlerts: 3,
+        maxAiPerDay: 15,
+        allowMultiLayout: false,
+        allowAdvancedMacro: false,
+        historicalBars: 180,
+      };
+    case 'PRO':
+      return {
+        maxIndicators: 99,
+        maxWatchlists: 10,
+        maxAlerts: 50,
+        maxAiPerDay: 150,
+        allowMultiLayout: true,
+        allowAdvancedMacro: true,
+        historicalBars: 500,
+      };
+    case 'INSTITUTIONAL':
+      return {
+        maxIndicators: 999,
+        maxWatchlists: 50,
+        maxAlerts: 500,
+        maxAiPerDay: 1000,
+        allowMultiLayout: true,
+        allowAdvancedMacro: true,
+        historicalBars: 1000,
+      };
+  }
+}
+
+function createDefaultWorkspace(): UserWorkspace {
+  const now = new Date().toISOString();
+  return {
+    watchlists: [
+      {
+        id: 'wl_macro_core',
+        name: 'Institutional Macro Core',
+        symbols: ['XAUUSD', 'DXY', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD', 'SOLUSD', 'SPX500', 'US10Y', 'WTI'],
+      },
+      {
+        id: 'wl_crypto_247',
+        name: 'Crypto Spot 24/7',
+        symbols: ['BTCUSD', 'ETHUSD', 'SOLUSD', 'BNBUSD', 'XRPUSD', 'AVAXUSD', 'ADAUSD', 'DOGEUSD', 'LINKUSD', 'DOTUSD', 'TONUSD', 'SUIUSD', 'LTCUSD', 'NEARUSD', 'TRXUSD', 'UNIUSD', 'PEPEUSD', 'SHIBUSD'],
+      },
+      {
+        id: 'wl_idx_equities',
+        name: 'Global & IDX Equities',
+        symbols: ['NVDA', 'AAPL', 'MSFT', 'NAS100', 'BBCA.JK', 'BBRI.JK', 'TLKM.JK'],
+      },
+    ],
+    layouts: [
+      {
+        id: 'layout_default',
+        name: 'Gold & Macro Dual View',
+        grid: '1x1',
+        panes: [
+          {
+            paneId: 'pane_1',
+            symbol: 'XAUUSD',
+            timeframe: '15m',
+            chartType: 'candlestick',
+            indicators: [
+              {
+                instanceId: 'ema_20_init',
+                id: 'EMA',
+                name: 'Exponential Moving Average (EMA)',
+                category: 'Trend',
+                placement: 'overlay',
+                visible: true,
+                color: '#2962FF',
+                source: 'close',
+                lineWidth: 2,
+                lineStyle: 'solid',
+                opacity: 1,
+                params: { period: 20 },
+              },
+              {
+                instanceId: 'rsi_14_init',
+                id: 'RSI',
+                name: 'Relative Strength Index (RSI)',
+                category: 'Momentum',
+                placement: 'oscillator',
+                visible: true,
+                color: '#06B6D4',
+                source: 'close',
+                lineWidth: 2,
+                lineStyle: 'solid',
+                opacity: 1,
+                params: { period: 14 },
+              },
+            ],
+          },
+        ],
+        updatedAt: now,
+      },
+    ],
+    chartAppearance: { ...DEFAULT_CHART_APPEARANCE },
+    drawings: [],
+    positions: [
+      {
+        id: 'pos_demo_1',
+        symbol: 'XAUUSD',
+        side: 'LONG',
+        entryPrice: 2632.5,
+        stopLoss: 2615.0,
+        takeProfit: 2685.0,
+        lotSize: 0.25,
+        status: 'OPEN',
+        openedAt: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+        notes: 'Breakout above daily order block with falling US10Y real yields',
+      },
+      {
+        id: 'pos_demo_2',
+        symbol: 'EURUSD',
+        side: 'SHORT',
+        entryPrice: 1.062,
+        stopLoss: 1.067,
+        takeProfit: 1.051,
+        lotSize: 0.5,
+        status: 'CLOSED',
+        closePrice: 1.0525,
+        openedAt: new Date(Date.now() - 86400 * 1000 * 5).toISOString(),
+        closedAt: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+        notes: 'DXY impulse rejection at weekly supply zone',
+      },
+    ],
+    alerts: [
+      {
+        id: 'alert_demo_1',
+        type: 'PRICE',
+        symbol: 'XAUUSD',
+        condition: 'ABOVE',
+        targetValue: 2700,
+        message: 'XAUUSD crossed institutional psychological $2,700 level',
+        channels: ['web', 'browser'],
+        active: true,
+        triggered: false,
+        createdAt: now,
+      },
+    ],
+    notifications: [
+      {
+        id: 'notif_welcome',
+        title: 'Surya Baffet Terminal Ready',
+        body: 'Live market adapters, Macro Radar RSS feeds, Economic Calendar (WIB), and Surya AI are connected.',
+        severity: 'info',
+        createdAt: now,
+        read: false,
+      },
+    ],
+    chatThreads: [
+      {
+        id: 'thread_default',
+        title: 'Gold & USD Macro Outlook',
+        messages: [],
+        updatedAt: now,
+      },
+    ],
+    aiDailyUsage: { date: now.slice(0, 10), count: 0 },
+    notificationSettings: {
+      browserEnabled: true,
+      emailEnabled: false,
+      emailAddress: '',
+      telegramEnabled: false,
+      telegramChatId: '',
+    },
+  };
+}
+
+let store: StoreData = {
+  users: {},
+  workspaces: {
+    guest: createDefaultWorkspace(),
+  },
+};
+
+function loadStore() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(STORE_PATH)) {
+      const raw = fs.readFileSync(STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as StoreData;
+      if (parsed && typeof parsed === 'object') {
+        store = {
+          users: parsed.users || {},
+          workspaces: parsed.workspaces || { guest: createDefaultWorkspace() },
+        };
+      }
+    }
+    if (!store.workspaces.guest) {
+      store.workspaces.guest = createDefaultWorkspace();
+    }
+  } catch (err) {
+    console.error('[Store] Failed to load sbt-store.json, using fresh workspace:', err);
+  }
+}
+
+export function saveStore() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.error('[Store] Failed to persist sbt-store.json:', err);
+  }
+}
+
+loadStore();
+
+export function hashPassword(password: string, salt?: string) {
+  const usedSalt = salt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, usedSalt, 64).toString('hex');
+  return { hash, salt: usedSalt };
+}
+
+export function verifyPassword(password: string, hash: string, salt: string): boolean {
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const a = Buffer.from(derived, 'hex');
+  const b = Buffer.from(hash, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function signAuthToken(userId: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ uid: userId, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyAuthToken(token?: string | null): string | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { uid: string; exp: number };
+    if (!decoded.uid || decoded.exp < Date.now()) return null;
+    return decoded.uid;
+  } catch {
+    return null;
+  }
+}
+
+export function registerUser(email: string, password: string, name: string): { user: UserProfile; token: string } {
+  const normalized = email.trim().toLowerCase();
+  const existing = Object.values(store.users).find((u) => u.email === normalized);
+  if (existing) {
+    throw new Error('Account with this email already exists.');
+  }
+  const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+  const { hash, salt } = hashPassword(password);
+  const newUser: StoredUser = {
+    id,
+    email: normalized,
+    name: name.trim() || normalized.split('@')[0],
+    tier: 'PRO',
+    timezone: 'Asia/Jakarta',
+    createdAt: new Date().toISOString(),
+    passwordHash: hash,
+    passwordSalt: salt,
+  };
+  store.users[id] = newUser;
+  store.workspaces[id] = createDefaultWorkspace();
+  saveStore();
+  return { user: sanitizeUser(newUser), token: signAuthToken(id) };
+}
+
+export function loginUser(email: string, password: string): { user: UserProfile; token: string } {
+  const normalized = email.trim().toLowerCase();
+  const found = Object.values(store.users).find((u) => u.email === normalized);
+  if (!found || !verifyPassword(password, found.passwordHash, found.passwordSalt)) {
+    throw new Error('Invalid email or password.');
+  }
+  return { user: sanitizeUser(found), token: signAuthToken(found.id) };
+}
+
+export function sanitizeUser(u: StoredUser): UserProfile {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    tier: u.tier,
+    timezone: u.timezone,
+    avatarUrl: u.avatarUrl,
+    provider: u.provider || 'google',
+    createdAt: u.createdAt,
+  };
+}
+
+export function upsertGoogleUser(profile: {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl?: string;
+}): UserProfile {
+  const existing = store.users[profile.id];
+  if (existing) {
+    existing.email = profile.email;
+    if (profile.name) existing.name = profile.name;
+    if (profile.avatarUrl) existing.avatarUrl = profile.avatarUrl;
+    existing.provider = 'google';
+    saveStore();
+    return sanitizeUser(existing);
+  }
+  const newUser: StoredUser = {
+    id: profile.id,
+    email: profile.email,
+    name: profile.name || profile.email.split('@')[0],
+    tier: 'PRO',
+    timezone: 'Asia/Jakarta',
+    avatarUrl: profile.avatarUrl,
+    provider: 'google',
+    createdAt: new Date().toISOString(),
+    passwordHash: '',
+    passwordSalt: '',
+  };
+  store.users[profile.id] = newUser;
+  if (!store.workspaces[profile.id]) {
+    store.workspaces[profile.id] = createDefaultWorkspace();
+  }
+  saveStore();
+  return sanitizeUser(newUser);
+}
+
+export function getUserById(userId: string): UserProfile | null {
+  if (userId === 'guest') {
+    return {
+      id: 'guest',
+      email: 'desk@suryabaffet.terminal',
+      name: 'Surya Desk',
+      tier: 'INSTITUTIONAL',
+      timezone: 'Asia/Jakarta',
+      provider: 'guest',
+      createdAt: new Date().toISOString(),
+    };
+  }
+  const u = store.users[userId];
+  return u ? sanitizeUser(u) : null;
+}
+
+export function updateUserAccount(
+  userId: string,
+  updates: Partial<Pick<UserProfile, 'name' | 'tier' | 'timezone'>>
+): UserProfile {
+  if (userId === 'guest') {
+    return {
+      id: 'guest',
+      email: 'desk@suryabaffet.terminal',
+      name: updates.name || 'Institutional Desk (Guest)',
+      tier: updates.tier || 'INSTITUTIONAL',
+      timezone: updates.timezone || 'Asia/Jakarta',
+      createdAt: new Date().toISOString(),
+    };
+  }
+  const u = store.users[userId];
+  if (!u) throw new Error('User not found.');
+  if (updates.name) u.name = updates.name.trim();
+  if (updates.tier) u.tier = updates.tier;
+  if (updates.timezone) u.timezone = updates.timezone;
+  saveStore();
+  return sanitizeUser(u);
+}
+
+export function requestPasswordReset(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const found = Object.values(store.users).find((u) => u.email === normalized);
+  if (!found) {
+    throw new Error('No registered account found for this email.');
+  }
+  const code = crypto.randomInt(100000, 999999).toString();
+  found.resetCode = code;
+  saveStore();
+  return code;
+}
+
+export function completePasswordReset(email: string, code: string, newPassword: string): void {
+  const normalized = email.trim().toLowerCase();
+  const found = Object.values(store.users).find((u) => u.email === normalized);
+  if (!found || !found.resetCode || found.resetCode !== code.trim()) {
+    throw new Error('Invalid reset verification code.');
+  }
+  const { hash, salt } = hashPassword(newPassword);
+  found.passwordHash = hash;
+  found.passwordSalt = salt;
+  delete found.resetCode;
+  saveStore();
+}
+
+export function getWorkspace(userId: string): UserWorkspace {
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = createDefaultWorkspace();
+    saveStore();
+  } else if (!store.workspaces[userId].chartAppearance) {
+    store.workspaces[userId].chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+    saveStore();
+  }
+  return store.workspaces[userId];
+}
