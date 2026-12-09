@@ -1,6 +1,8 @@
 {
+  "buildCommand": "npm run build && npm run build:vercel-api",
+  "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.js": {
       "maxDuration": 30
     }
   },

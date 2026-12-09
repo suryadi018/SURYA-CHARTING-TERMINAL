@@ -24,7 +24,7 @@ const fastParser = new Parser({
 });
 
 const secondaryParser = new Parser({
-  timeout: 4500,
+  timeout: 2800,
   headers: {
     'User-Agent': 'Mozilla/5.0 (compatible; SuryaBaffetTerminal/1.0)',
   },

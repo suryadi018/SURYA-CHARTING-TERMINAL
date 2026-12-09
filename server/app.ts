@@ -133,19 +133,23 @@ export function createApiApp(): express.Express {
   // 1. GOOGLE AUTH & USER PROFILE API
   // ==========================================
   app.get('/api/auth/me', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const user = getUserById(uid);
-    if (!user) {
-      res.status(401).json({ error: 'Invalid Google session' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      if (!user) {
+        res.status(401).json({ error: 'Invalid Google session' });
+        return;
+      }
+      const workspace = getWorkspace(uid);
+      res.json({
+        user,
+        limits: getTierLimits(user.tier),
+        isGuest: uid === 'guest',
+        notificationSettings: workspace.notificationSettings,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Auth lookup failed' });
     }
-    const workspace = getWorkspace(uid);
-    res.json({
-      user,
-      limits: getTierLimits(user.tier),
-      isGuest: uid === 'guest',
-      notificationSettings: workspace.notificationSettings,
-    });
   });
 
   app.patch('/api/auth/profile', async (req, res) => {
@@ -420,115 +424,143 @@ export function createApiApp(): express.Express {
   // 5. WATCHLISTS, LAYOUTS, DRAWINGS, PORTFOLIO, ALERTS
   // ==========================================
   app.get('/api/workspace', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const ws = getWorkspace(uid);
-    res.json({
-      watchlists: ws.watchlists,
-      layouts: ws.layouts,
-      chartAppearance: ws.chartAppearance,
-      drawings: ws.drawings,
-      positions: ws.positions,
-      alerts: ws.alerts,
-      notifications: ws.notifications,
-      notificationSettings: ws.notificationSettings,
-    });
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        watchlists: ws.watchlists,
+        layouts: ws.layouts,
+        chartAppearance: ws.chartAppearance,
+        drawings: ws.drawings,
+        positions: ws.positions,
+        alerts: ws.alerts,
+        notifications: ws.notifications,
+        notificationSettings: ws.notificationSettings,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Workspace load failed' });
+    }
   });
 
   app.put('/api/workspace/appearance', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const ws = getWorkspace(uid);
-    const appearance = req.body?.chartAppearance as ChartAppearance | undefined;
-    if (!appearance || typeof appearance.background !== 'string') {
-      res.status(400).json({ error: 'Invalid chart appearance payload' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const appearance = req.body?.chartAppearance as ChartAppearance | undefined;
+      if (!appearance || typeof appearance.background !== 'string') {
+        res.status(400).json({ error: 'Invalid chart appearance payload' });
+        return;
+      }
+      ws.chartAppearance = appearance;
+      saveStore();
+      res.json({ chartAppearance: ws.chartAppearance });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save appearance' });
     }
-    ws.chartAppearance = appearance;
-    saveStore();
-    res.json({ chartAppearance: ws.chartAppearance });
   });
 
   app.put('/api/workspace/watchlists', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const user = getUserById(uid);
-    const limits = getTierLimits(user?.tier || 'PRO');
-    const ws = getWorkspace(uid);
-    const watchlists = req.body?.watchlists;
-    if (!Array.isArray(watchlists)) {
-      res.status(400).json({ error: 'Invalid watchlists array' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || 'PRO');
+      const ws = getWorkspace(uid);
+      const watchlists = req.body?.watchlists;
+      if (!Array.isArray(watchlists)) {
+        res.status(400).json({ error: 'Invalid watchlists array' });
+        return;
+      }
+      if (watchlists.length > limits.maxWatchlists) {
+        res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxWatchlists} watchlists.` });
+        return;
+      }
+      ws.watchlists = watchlists;
+      saveStore();
+      res.json({ watchlists: ws.watchlists });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save watchlists' });
     }
-    if (watchlists.length > limits.maxWatchlists) {
-      res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxWatchlists} watchlists.` });
-      return;
-    }
-    ws.watchlists = watchlists;
-    saveStore();
-    res.json({ watchlists: ws.watchlists });
   });
 
   app.put('/api/workspace/layouts', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const user = getUserById(uid);
-    const limits = getTierLimits(user?.tier || 'PRO');
-    const ws = getWorkspace(uid);
-    const { layouts } = req.body || {};
-    if (!Array.isArray(layouts)) {
-      res.status(400).json({ error: 'Invalid layouts array' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || 'PRO');
+      const ws = getWorkspace(uid);
+      const { layouts } = req.body || {};
+      if (!Array.isArray(layouts)) {
+        res.status(400).json({ error: 'Invalid layouts array' });
+        return;
+      }
+      if (!limits.allowMultiLayout && layouts.some((l: any) => l.grid !== '1x1')) {
+        res.status(403).json({ error: 'Multi-pane split layouts require PRO or INSTITUTIONAL tier.' });
+        return;
+      }
+      ws.layouts = layouts;
+      saveStore();
+      res.json({ layouts: ws.layouts });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save layouts' });
     }
-    if (!limits.allowMultiLayout && layouts.some((l: any) => l.grid !== '1x1')) {
-      res.status(403).json({ error: 'Multi-pane split layouts require PRO or INSTITUTIONAL tier.' });
-      return;
-    }
-    ws.layouts = layouts;
-    saveStore();
-    res.json({ layouts: ws.layouts });
   });
 
   app.put('/api/workspace/drawings', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const ws = getWorkspace(uid);
-    const { drawings } = req.body || {};
-    if (!Array.isArray(drawings)) {
-      res.status(400).json({ error: 'Invalid drawings array' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const { drawings } = req.body || {};
+      if (!Array.isArray(drawings)) {
+        res.status(400).json({ error: 'Invalid drawings array' });
+        return;
+      }
+      ws.drawings = drawings;
+      saveStore();
+      res.json({ drawings: ws.drawings });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save drawings' });
     }
-    ws.drawings = drawings;
-    saveStore();
-    res.json({ drawings: ws.drawings });
   });
 
   app.put('/api/workspace/positions', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const ws = getWorkspace(uid);
-    const { positions } = req.body || {};
-    if (!Array.isArray(positions)) {
-      res.status(400).json({ error: 'Invalid positions array' });
-      return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const { positions } = req.body || {};
+      if (!Array.isArray(positions)) {
+        res.status(400).json({ error: 'Invalid positions array' });
+        return;
+      }
+      ws.positions = positions;
+      saveStore();
+      res.json({ positions: ws.positions });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save positions' });
     }
-    ws.positions = positions;
-    saveStore();
-    res.json({ positions: ws.positions });
   });
 
   app.put('/api/workspace/alerts', async (req, res) => {
-    const uid = await resolveRequestUserId(req);
-    const user = getUserById(uid);
-    const limits = getTierLimits(user?.tier || 'PRO');
-    const ws = getWorkspace(uid);
-    const { alerts, notifications } = req.body || {};
-    if (Array.isArray(alerts)) {
-      if (alerts.length > limits.maxAlerts) {
-        res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxAlerts} alerts.` });
-        return;
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || 'PRO');
+      const ws = getWorkspace(uid);
+      const { alerts, notifications } = req.body || {};
+      if (Array.isArray(alerts)) {
+        if (alerts.length > limits.maxAlerts) {
+          res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxAlerts} alerts.` });
+          return;
+        }
+        ws.alerts = alerts;
       }
-      ws.alerts = alerts;
+      if (Array.isArray(notifications)) {
+        ws.notifications = notifications.slice(0, 100);
+      }
+      saveStore();
+      res.json({ alerts: ws.alerts, notifications: ws.notifications });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save alerts' });
     }
-    if (Array.isArray(notifications)) {
-      ws.notifications = notifications.slice(0, 100);
-    }
-    saveStore();
-    res.json({ alerts: ws.alerts, notifications: ws.notifications });
   });
 
   // Guarantee /api/* NEVER falls through to SPA HTML (prevents Unexpected token '<')

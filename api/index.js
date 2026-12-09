@@ -1,0 +1,3405 @@
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// server/vercelHandler.ts
+var vercelHandler_exports = {};
+__export(vercelHandler_exports, {
+  default: () => handler
+});
+module.exports = __toCommonJS(vercelHandler_exports);
+
+// server/app.ts
+var import_config = require("dotenv/config");
+var import_express = __toESM(require("express"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+
+// server/marketData.ts
+var import_ws = require("ws");
+
+// src/lib/instruments.ts
+var INSTRUMENTS = [
+  // COMMODITIES & PRECIOUS METALS
+  {
+    symbol: "XAUUSD",
+    name: "Gold Spot / US Dollar",
+    assetClass: "COMMODITIES",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 100,
+    swissquoteSymbol: "XAU/USD",
+    yahooSymbol: "GC=F",
+    twelveDataSymbol: "XAU/USD",
+    finnhubSymbol: "OANDA:XAU_USD",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  {
+    symbol: "XAGUSD",
+    name: "Silver Spot / US Dollar",
+    assetClass: "COMMODITIES",
+    decimals: 3,
+    pipSize: 0.01,
+    contractSize: 5e3,
+    swissquoteSymbol: "XAG/USD",
+    yahooSymbol: "SI=F",
+    twelveDataSymbol: "XAG/USD",
+    finnhubSymbol: "OANDA:XAG_USD",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  {
+    symbol: "WTI",
+    name: "WTI Crude Oil",
+    assetClass: "COMMODITIES",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1e3,
+    yahooSymbol: "CL=F",
+    twelveDataSymbol: "WTI/USD",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  {
+    symbol: "BRENT",
+    name: "Brent Crude Oil",
+    assetClass: "COMMODITIES",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1e3,
+    yahooSymbol: "BZ=F",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  {
+    symbol: "NATGAS",
+    name: "Henry Hub Natural Gas",
+    assetClass: "COMMODITIES",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1e4,
+    yahooSymbol: "NG=F",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  {
+    symbol: "COPPER",
+    name: "High Grade Copper",
+    assetClass: "COMMODITIES",
+    decimals: 4,
+    pipSize: 5e-4,
+    contractSize: 25e3,
+    yahooSymbol: "HG=F",
+    marketHours: "Sun 23:00 - Fri 22:00 UTC",
+    currency: "USD"
+  },
+  // FOREX
+  {
+    symbol: "EURUSD",
+    name: "Euro / US Dollar",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "EUR/USD",
+    yahooSymbol: "EURUSD=X",
+    twelveDataSymbol: "EUR/USD",
+    finnhubSymbol: "OANDA:EUR_USD",
+    marketHours: "24/5 FX Session",
+    currency: "USD"
+  },
+  {
+    symbol: "GBPUSD",
+    name: "British Pound / US Dollar",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "GBP/USD",
+    yahooSymbol: "GBPUSD=X",
+    twelveDataSymbol: "GBP/USD",
+    finnhubSymbol: "OANDA:GBP_USD",
+    marketHours: "24/5 FX Session",
+    currency: "USD"
+  },
+  {
+    symbol: "USDJPY",
+    name: "US Dollar / Japanese Yen",
+    assetClass: "FOREX",
+    decimals: 3,
+    pipSize: 0.01,
+    contractSize: 1e5,
+    swissquoteSymbol: "USD/JPY",
+    yahooSymbol: "USDJPY=X",
+    twelveDataSymbol: "USD/JPY",
+    finnhubSymbol: "OANDA:USD_JPY",
+    marketHours: "24/5 FX Session",
+    currency: "JPY"
+  },
+  {
+    symbol: "AUDUSD",
+    name: "Australian Dollar / US Dollar",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "AUD/USD",
+    yahooSymbol: "AUDUSD=X",
+    twelveDataSymbol: "AUD/USD",
+    finnhubSymbol: "OANDA:AUD_USD",
+    marketHours: "24/5 FX Session",
+    currency: "USD"
+  },
+  {
+    symbol: "NZDUSD",
+    name: "New Zealand Dollar / US Dollar",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "NZD/USD",
+    yahooSymbol: "NZDUSD=X",
+    twelveDataSymbol: "NZD/USD",
+    marketHours: "24/5 FX Session",
+    currency: "USD"
+  },
+  {
+    symbol: "USDCAD",
+    name: "US Dollar / Canadian Dollar",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "USD/CAD",
+    yahooSymbol: "USDCAD=X",
+    twelveDataSymbol: "USD/CAD",
+    marketHours: "24/5 FX Session",
+    currency: "CAD"
+  },
+  {
+    symbol: "USDCHF",
+    name: "US Dollar / Swiss Franc",
+    assetClass: "FOREX",
+    decimals: 5,
+    pipSize: 1e-4,
+    contractSize: 1e5,
+    swissquoteSymbol: "USD/CHF",
+    yahooSymbol: "USDCHF=X",
+    twelveDataSymbol: "USD/CHF",
+    marketHours: "24/5 FX Session",
+    currency: "CHF"
+  },
+  // CRYPTO (Live Binance Spot WebSocket + REST)
+  {
+    symbol: "BTCUSD",
+    name: "Bitcoin / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 1,
+    contractSize: 1,
+    binanceSymbol: "BTCUSDT",
+    yahooSymbol: "BTC-USD",
+    twelveDataSymbol: "BTC/USD",
+    finnhubSymbol: "BINANCE:BTCUSDT",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "ETHUSD",
+    name: "Ethereum / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 1,
+    binanceSymbol: "ETHUSDT",
+    yahooSymbol: "ETH-USD",
+    twelveDataSymbol: "ETH/USD",
+    finnhubSymbol: "BINANCE:ETHUSDT",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "SOLUSD",
+    name: "Solana / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    binanceSymbol: "SOLUSDT",
+    yahooSymbol: "SOL-USD",
+    twelveDataSymbol: "SOL/USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "BNBUSD",
+    name: "BNB / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 1,
+    binanceSymbol: "BNBUSDT",
+    yahooSymbol: "BNB-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "XRPUSD",
+    name: "XRP / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 4,
+    pipSize: 1e-4,
+    contractSize: 1,
+    binanceSymbol: "XRPUSDT",
+    yahooSymbol: "XRP-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "AVAXUSD",
+    name: "Avalanche / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    binanceSymbol: "AVAXUSDT",
+    yahooSymbol: "AVAX-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "ADAUSD",
+    name: "Cardano / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 4,
+    pipSize: 1e-4,
+    contractSize: 1,
+    binanceSymbol: "ADAUSDT",
+    yahooSymbol: "ADA-USD",
+    twelveDataSymbol: "ADA/USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "DOGEUSD",
+    name: "Dogecoin / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 5,
+    pipSize: 1e-5,
+    contractSize: 1,
+    binanceSymbol: "DOGEUSDT",
+    yahooSymbol: "DOGE-USD",
+    twelveDataSymbol: "DOGE/USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "LINKUSD",
+    name: "Chainlink / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "LINKUSDT",
+    yahooSymbol: "LINK-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "DOTUSD",
+    name: "Polkadot / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "DOTUSDT",
+    yahooSymbol: "DOT-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "TONUSD",
+    name: "Toncoin / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "TONUSDT",
+    yahooSymbol: "TON11419-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "SUIUSD",
+    name: "Sui / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 4,
+    pipSize: 1e-4,
+    contractSize: 1,
+    binanceSymbol: "SUIUSDT",
+    yahooSymbol: "SUI20947-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "LTCUSD",
+    name: "Litecoin / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    binanceSymbol: "LTCUSDT",
+    yahooSymbol: "LTC-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "NEARUSD",
+    name: "NEAR Protocol / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "NEARUSDT",
+    yahooSymbol: "NEAR-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "TRXUSD",
+    name: "TRON / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 4,
+    pipSize: 1e-4,
+    contractSize: 1,
+    binanceSymbol: "TRXUSDT",
+    yahooSymbol: "TRX-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "UNIUSD",
+    name: "Uniswap / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "UNIUSDT",
+    yahooSymbol: "UNI7083-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "PEPEUSD",
+    name: "Pepe / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 8,
+    pipSize: 1e-8,
+    contractSize: 1,
+    binanceSymbol: "PEPEUSDT",
+    yahooSymbol: "PEPE24478-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "SHIBUSD",
+    name: "Shiba Inu / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 8,
+    pipSize: 1e-8,
+    contractSize: 1,
+    binanceSymbol: "SHIBUSDT",
+    yahooSymbol: "SHIB-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "BCHUSD",
+    name: "Bitcoin Cash / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 1,
+    binanceSymbol: "BCHUSDT",
+    yahooSymbol: "BCH-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "ARBUSD",
+    name: "Arbitrum / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 4,
+    pipSize: 1e-4,
+    contractSize: 1,
+    binanceSymbol: "ARBUSDT",
+    yahooSymbol: "ARB11841-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "OPUSD",
+    name: "Optimism / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "OPUSDT",
+    yahooSymbol: "OP-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "APTUSD",
+    name: "Aptos / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1,
+    binanceSymbol: "APTUSDT",
+    yahooSymbol: "APT21794-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "AAVEUSD",
+    name: "Aave / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    binanceSymbol: "AAVEUSDT",
+    yahooSymbol: "AAVE-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  {
+    symbol: "INJUSD",
+    name: "Injective / US Dollar",
+    assetClass: "CRYPTO",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    binanceSymbol: "INJUSDT",
+    yahooSymbol: "INJ-USD",
+    marketHours: "24/7 Continuous",
+    currency: "USD"
+  },
+  // INDICES & VOLATILITY
+  {
+    symbol: "DXY",
+    name: "US Dollar Index",
+    assetClass: "INDICES",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1e3,
+    yahooSymbol: "DX-Y.NYB",
+    twelveDataSymbol: "DXY",
+    marketHours: "ICE Futures Hours",
+    currency: "USD"
+  },
+  {
+    symbol: "SPX500",
+    name: "S&P 500 Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 50,
+    yahooSymbol: "^GSPC",
+    twelveDataSymbol: "SPX",
+    marketHours: "NYSE 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "NAS100",
+    name: "Nasdaq 100 Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 0.1,
+    contractSize: 20,
+    yahooSymbol: "^NDX",
+    twelveDataSymbol: "NDX",
+    marketHours: "NASDAQ 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "US30",
+    name: "Dow Jones Industrial Average",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 1,
+    contractSize: 5,
+    yahooSymbol: "^DJI",
+    twelveDataSymbol: "DJI",
+    marketHours: "NYSE 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "GER40",
+    name: "DAX Performance Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 0.5,
+    contractSize: 25,
+    yahooSymbol: "^GDAXI",
+    marketHours: "XETRA 09:00 - 17:30 CET",
+    currency: "EUR"
+  },
+  {
+    symbol: "UK100",
+    name: "FTSE 100 Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 0.5,
+    contractSize: 10,
+    yahooSymbol: "^FTSE",
+    marketHours: "LSE 08:00 - 16:30 GMT",
+    currency: "GBP"
+  },
+  {
+    symbol: "JP225",
+    name: "Nikkei 225 Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 1,
+    contractSize: 1e3,
+    yahooSymbol: "^N225",
+    marketHours: "TSE 09:00 - 15:00 JST",
+    currency: "JPY"
+  },
+  {
+    symbol: "VIX",
+    name: "CBOE Volatility Index",
+    assetClass: "INDICES",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1e3,
+    yahooSymbol: "^VIX",
+    marketHours: "CBOE Hours",
+    currency: "USD"
+  },
+  // BONDS & YIELDS
+  {
+    symbol: "US10Y",
+    name: "US 10-Year Treasury Yield",
+    assetClass: "BONDS",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1e3,
+    yahooSymbol: "^TNX",
+    marketHours: "US Bond Market Hours",
+    currency: "%"
+  },
+  {
+    symbol: "US02Y",
+    name: "US 2-Year Treasury Yield Proxy",
+    assetClass: "BONDS",
+    decimals: 3,
+    pipSize: 1e-3,
+    contractSize: 1e3,
+    yahooSymbol: "2YY=F",
+    marketHours: "CME Rates Hours",
+    currency: "%"
+  },
+  // GLOBAL & INDONESIAN STOCKS
+  {
+    symbol: "AAPL",
+    name: "Apple Inc.",
+    assetClass: "STOCKS",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    yahooSymbol: "AAPL",
+    twelveDataSymbol: "AAPL",
+    finnhubSymbol: "AAPL",
+    marketHours: "NASDAQ 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "NVDA",
+    name: "NVIDIA Corporation",
+    assetClass: "STOCKS",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    yahooSymbol: "NVDA",
+    twelveDataSymbol: "NVDA",
+    finnhubSymbol: "NVDA",
+    marketHours: "NASDAQ 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "MSFT",
+    name: "Microsoft Corporation",
+    assetClass: "STOCKS",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    yahooSymbol: "MSFT",
+    twelveDataSymbol: "MSFT",
+    finnhubSymbol: "MSFT",
+    marketHours: "NASDAQ 09:30 - 16:00 ET",
+    currency: "USD"
+  },
+  {
+    symbol: "BBCA.JK",
+    name: "Bank Central Asia Tbk",
+    assetClass: "STOCKS",
+    decimals: 0,
+    pipSize: 25,
+    contractSize: 100,
+    yahooSymbol: "BBCA.JK",
+    marketHours: "IDX 09:00 - 16:00 WIB",
+    currency: "IDR"
+  },
+  {
+    symbol: "BBRI.JK",
+    name: "Bank Rakyat Indonesia Tbk",
+    assetClass: "STOCKS",
+    decimals: 0,
+    pipSize: 10,
+    contractSize: 100,
+    yahooSymbol: "BBRI.JK",
+    marketHours: "IDX 09:00 - 16:00 WIB",
+    currency: "IDR"
+  },
+  {
+    symbol: "TLKM.JK",
+    name: "Telkom Indonesia Tbk",
+    assetClass: "STOCKS",
+    decimals: 0,
+    pipSize: 10,
+    contractSize: 100,
+    yahooSymbol: "TLKM.JK",
+    marketHours: "IDX 09:00 - 16:00 WIB",
+    currency: "IDR"
+  }
+];
+var INSTRUMENT_MAP = Object.fromEntries(
+  INSTRUMENTS.map((inst) => [inst.symbol, inst])
+);
+function getInstrument(symbol) {
+  return INSTRUMENT_MAP[symbol] ?? {
+    symbol,
+    name: symbol,
+    assetClass: "FOREX",
+    decimals: 2,
+    pipSize: 0.01,
+    contractSize: 1,
+    yahooSymbol: symbol,
+    marketHours: "Market Hours",
+    currency: "USD"
+  };
+}
+
+// src/lib/chartUtils.ts
+var DEFAULT_CHART_APPEARANCE = {
+  presetId: "pure_black_vivid",
+  background: "#000000",
+  gridColor: "#1E2430",
+  gridStyle: "dashed",
+  upColor: "#00FF00",
+  downColor: "#FF0000",
+  wickUpColor: "#00FF00",
+  wickDownColor: "#FF0000",
+  borderUpColor: "#00FF00",
+  borderDownColor: "#FF0000",
+  textColor: "#2962FF",
+  crosshairColor: "#787B86",
+  watermarkVisible: true
+};
+function timeframeToSeconds(tf) {
+  switch (tf) {
+    case "1s":
+      return 1;
+    case "5s":
+      return 5;
+    case "15s":
+      return 15;
+    case "30s":
+      return 30;
+    case "1m":
+      return 60;
+    case "3m":
+      return 180;
+    case "5m":
+      return 300;
+    case "15m":
+      return 900;
+    case "30m":
+      return 1800;
+    case "45m":
+      return 2700;
+    case "1h":
+      return 3600;
+    case "2h":
+      return 7200;
+    case "4h":
+      return 14400;
+    case "1D":
+      return 86400;
+    case "1W":
+      return 604800;
+    case "1M":
+      return 2592e3;
+  }
+}
+function rebaseBarsToSpotPrice(bars, liveSpotPrice) {
+  if (!liveSpotPrice || bars.length === 0) return bars;
+  const lastClose = bars[bars.length - 1].close;
+  if (!lastClose || !Number.isFinite(lastClose)) return bars;
+  const delta = liveSpotPrice - lastClose;
+  if (Math.abs(delta) < 1e-6) return bars;
+  return bars.map((b) => ({
+    ...b,
+    open: b.open + delta,
+    high: b.high + delta,
+    low: b.low + delta,
+    close: b.close + delta
+  }));
+}
+
+// server/newsAndCalendar.ts
+var import_rss_parser = __toESM(require("rss-parser"), 1);
+var import_node_crypto = __toESM(require("node:crypto"), 1);
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+
+// src/lib/newsTranslation.ts
+var NATIVE_INDONESIAN_SOURCES = [
+  "CNBC Indonesia",
+  "CNN Indonesia",
+  "Detik Finance",
+  "Antara Ekonomi",
+  "Investing.com ID"
+];
+var INDONESIAN_STRONG_WORDS = /* @__PURE__ */ new Set([
+  "yang",
+  "dan",
+  "di",
+  "ke",
+  "dari",
+  "untuk",
+  "pada",
+  "dengan",
+  "akan",
+  "telah",
+  "sudah",
+  "karena",
+  "seiring",
+  "setelah",
+  "sebelum",
+  "menjelang",
+  "menguat",
+  "melemah",
+  "melonjak",
+  "merosot",
+  "turun",
+  "naik",
+  "harga",
+  "saham",
+  "pasar",
+  "ekonomi",
+  "suku",
+  "bunga",
+  "inflasi",
+  "dolar",
+  "emas",
+  "minyak",
+  "bank",
+  "sentral",
+  "kenaikan",
+  "penurunan",
+  "pemangkasan",
+  "pelaku",
+  "laporan",
+  "terhadap",
+  "dalam",
+  "tidak",
+  "atau",
+  "oleh",
+  "sebagai",
+  "namun",
+  "meski",
+  "secara",
+  "atas",
+  "jika",
+  "baru",
+  "masih",
+  "terus",
+  "mulai",
+  "memicu",
+  "mendorong",
+  "menekan",
+  "sementara",
+  "saat",
+  "ini",
+  "hari",
+  "tahun",
+  "bulan",
+  "pekan",
+  "dunia",
+  "global",
+  "amerika",
+  "serikat",
+  "rupiah",
+  "ihsg",
+  "kripto",
+  "perdagangan",
+  "investor",
+  "imbal",
+  "hasil",
+  "obligasi",
+  "resesi",
+  "kebijakan",
+  "moneter",
+  "keputusan",
+  "peringatan",
+  "ancaman",
+  "tarif",
+  "perusahaan",
+  "pemerintah",
+  "menurut",
+  "bahwa",
+  "dapat",
+  "bisa",
+  "lebih",
+  "tinggi",
+  "rendah",
+  "tengah"
+]);
+var ENGLISH_STRONG_WORDS = /* @__PURE__ */ new Set([
+  "the",
+  "and",
+  "is",
+  "are",
+  "was",
+  "were",
+  "will",
+  "with",
+  "for",
+  "from",
+  "that",
+  "this",
+  "amid",
+  "ahead",
+  "after",
+  "before",
+  "over",
+  "under",
+  "into",
+  "onto",
+  "stocks",
+  "shares",
+  "says",
+  "said",
+  "reports",
+  "reported",
+  "according",
+  "prices",
+  "surges",
+  "falls",
+  "drops",
+  "gains",
+  "jumps",
+  "slides",
+  "climbs",
+  "rises",
+  "expects",
+  "expected",
+  "weighs",
+  "amidst",
+  "while",
+  "despite",
+  "beyond",
+  "about",
+  "between",
+  "through",
+  "during",
+  "because",
+  "what",
+  "why",
+  "how",
+  "here",
+  "there",
+  "their",
+  "they",
+  "these",
+  "those",
+  "could",
+  "would",
+  "should",
+  "has",
+  "have",
+  "had"
+]);
+function isNativeIndonesianFeed(source) {
+  const s = source.toLowerCase();
+  return NATIVE_INDONESIAN_SOURCES.some((name) => s.includes(name.toLowerCase()));
+}
+function isLikelyIndonesianText(text) {
+  const clean = text.trim();
+  if (!clean) return false;
+  const words = clean.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  let idHits = 0;
+  let enHits = 0;
+  for (const w of words) {
+    if (INDONESIAN_STRONG_WORDS.has(w)) idHits++;
+    if (ENGLISH_STRONG_WORDS.has(w)) enHits++;
+  }
+  if (idHits >= 2 && enHits <= 1) return true;
+  if (idHits >= 3 && idHits > enHits) return true;
+  if (words.length <= 4 && idHits >= 1 && enHits === 0) return true;
+  return false;
+}
+function mergeAndSortRealtimeNews(items, limit = 60) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const normTitle = item.originalTitle.trim().toLowerCase();
+    const existing = byKey.get(item.id) || Array.from(byKey.values()).find((x) => x.originalTitle.trim().toLowerCase() === normTitle);
+    if (!existing) {
+      byKey.set(item.id, item);
+    } else if (new Date(item.publishedAt).getTime() > new Date(existing.publishedAt).getTime()) {
+      byKey.set(existing.id, item);
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).slice(0, limit);
+}
+
+// server/ai.ts
+var import_genai = require("@google/genai");
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
+  }
+  return new import_genai.GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build"
+      },
+      timeout: 32e3
+    }
+  });
+}
+function withAiTimeout(promise, ms = 35e3, label = "Surya AI") {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timeout setelah ${Math.round(ms / 1e3)} detik. Silakan coba kirim ulang.`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+var GEMINI_MODEL_CHAIN = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.7-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-4-argon"
+];
+var NEWS_TRANSLATION_MODEL_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.7-flash",
+  "gemini-3.8-flash",
+  "gemini-4-argon",
+  "gemini-4-carbon"
+];
+function normalizeGeminiErrorMessage(err) {
+  const raw = err instanceof Error ? err.message : String(err || "Surya AI gagal merespons.");
+  try {
+    const parsed = JSON.parse(raw);
+    const msg = parsed?.error?.message || parsed?.message;
+    if (typeof msg === "string" && msg.trim()) {
+      return msg.trim();
+    }
+  } catch {
+  }
+  return raw;
+}
+function isRetryableModelError(err) {
+  const msg = normalizeGeminiErrorMessage(err).toLowerCase();
+  return msg.includes("503") || msg.includes("504") || msg.includes("deadline") || msg.includes("unavailable") || msg.includes("high demand") || msg.includes("overloaded") || msg.includes("429") || msg.includes("resource_exhausted") || msg.includes("quota") || msg.includes("exceeded") || msg.includes("limit") || msg.includes("no longer available") || msg.includes("deprecated") || msg.includes("not found") || msg.includes("404") || msg.includes("timeout") || msg.includes("aborted");
+}
+async function generateContentWithFallback(ai, buildParams, timeoutMs, label, modelChain = GEMINI_MODEL_CHAIN) {
+  let lastErr;
+  for (let i = 0; i < modelChain.length; i++) {
+    const model = modelChain[i];
+    const supportsThinkingLevel = model.startsWith("gemini-3-flash") || model.startsWith("gemini-4");
+    try {
+      const response = await withAiTimeout(
+        ai.models.generateContent(buildParams(model, supportsThinkingLevel)),
+        timeoutMs,
+        label
+      );
+      return { response, modelUsed: model };
+    } catch (err) {
+      lastErr = err;
+      if (i < modelChain.length - 1 && isRetryableModelError(err)) {
+        continue;
+      }
+      break;
+    }
+  }
+  throw new Error(normalizeGeminiErrorMessage(lastErr));
+}
+async function translateAndAnalyzeNews(item) {
+  const ai = getGeminiClient();
+  const prompt = `Analyze this global macroeconomic/financial news item for institutional traders at Surya Baffet Terminal.
+1) Translate the title and summary accurately into professional Indonesian financial terminology.
+2) Provide a rigorous, objective Market Impact Analysis covering: what happened, why it matters, market impact, affected assets (specifically evaluating XAUUSD, DXY, EURUSD, GBPUSD, USDJPY, US10Y, US02Y, US Equities, Crypto), importance, horizon, and a clear disclaimer that AI analysis is probabilistic and not financial certainty.
+
+Title: ${item.originalTitle}
+Source: ${item.source}
+Category: ${item.category}
+Summary: ${item.summary}`;
+  const { response } = await generateContentWithFallback(
+    ai,
+    (model, supportsThinkingLevel) => ({
+      model,
+      contents: prompt,
+      config: {
+        ...supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.LOW } } : {},
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: import_genai.Type.OBJECT,
+          properties: {
+            indonesianTitle: { type: import_genai.Type.STRING },
+            indonesianSummary: { type: import_genai.Type.STRING },
+            impactAnalysis: {
+              type: import_genai.Type.OBJECT,
+              properties: {
+                whatHappened: { type: import_genai.Type.STRING },
+                whyItMatters: { type: import_genai.Type.STRING },
+                marketImpact: { type: import_genai.Type.STRING },
+                mostAffectedAssets: { type: import_genai.Type.ARRAY, items: { type: import_genai.Type.STRING } },
+                assetImpacts: {
+                  type: import_genai.Type.ARRAY,
+                  items: {
+                    type: import_genai.Type.OBJECT,
+                    properties: {
+                      asset: { type: import_genai.Type.STRING },
+                      bias: { type: import_genai.Type.STRING },
+                      magnitude: { type: import_genai.Type.STRING }
+                    }
+                  }
+                },
+                importance: { type: import_genai.Type.STRING },
+                horizon: { type: import_genai.Type.STRING },
+                disclaimer: { type: import_genai.Type.STRING }
+              }
+            }
+          }
+        }
+      }
+    }),
+    28e3,
+    "Analisis Dampak Berita"
+  );
+  const parsed = JSON.parse((response.text ?? "{}").trim());
+  return {
+    indonesianTitle: parsed.indonesianTitle || item.originalTitle,
+    indonesianSummary: parsed.indonesianSummary || item.summary,
+    impactAnalysis: {
+      whatHappened: parsed.impactAnalysis?.whatHappened || item.summary,
+      whyItMatters: parsed.impactAnalysis?.whyItMatters || "Relevan terhadap likuiditas global dan pergerakan USD.",
+      marketImpact: parsed.impactAnalysis?.marketImpact || "Pantau reaksi imbal hasil Treasury AS dan indeks DXY.",
+      mostAffectedAssets: parsed.impactAnalysis?.mostAffectedAssets || ["XAUUSD", "DXY", "US10Y"],
+      assetImpacts: parsed.impactAnalysis?.assetImpacts || [],
+      importance: parsed.impactAnalysis?.importance || "Medium",
+      horizon: parsed.impactAnalysis?.horizon || "Short-term",
+      disclaimer: parsed.impactAnalysis?.disclaimer || "Analisis bersifat probabilistik berdasarkan kondisi fundamental saat ini dan bukan kepastian harga."
+    }
+  };
+}
+async function translateNewsBatch(items) {
+  if (items.length === 0) return {};
+  const ai = getGeminiClient();
+  const payload = items.slice(0, 8).map((n) => ({
+    id: n.id,
+    title: n.originalTitle,
+    summary: (n.summary || n.originalTitle).slice(0, 160)
+  }));
+  const { response } = await generateContentWithFallback(
+    ai,
+    (model) => ({
+      model,
+      contents: `Terjemahkan seluruh judul (title) dan ringkasan (summary) berita ekonomi & pasar finansial berikut ke dalam Bahasa Indonesia yang lengkap, alami, dan profesional. Dilarang menyisakan kalimat berbahasa Inggris; istilah singkat seperti The Fed, CPI, ETF, BTC, atau XAUUSD boleh dipakai. Kembalikan JSON array valid [{id, indonesianTitle, indonesianSummary}]:
+${JSON.stringify(payload)}`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: import_genai.Type.ARRAY,
+          items: {
+            type: import_genai.Type.OBJECT,
+            properties: {
+              id: { type: import_genai.Type.STRING },
+              indonesianTitle: { type: import_genai.Type.STRING },
+              indonesianSummary: { type: import_genai.Type.STRING }
+            },
+            required: ["id", "indonesianTitle", "indonesianSummary"]
+          }
+        }
+      }
+    }),
+    14e3,
+    "Terjemahan Batch Berita",
+    NEWS_TRANSLATION_MODEL_CHAIN
+  );
+  const rawText = (response.text ?? "[]").trim().replace(/^```json\s*/i, "").replace(/```$/, "").trim();
+  const arr = JSON.parse(rawText);
+  const out = {};
+  const hasCorruptJsonBleed2 = (s) => /"\s*:/.test(s) || /uriany/i.test(s) || /urianSummary/i.test(s);
+  if (Array.isArray(arr)) {
+    for (const row of arr) {
+      if (row.id && row.indonesianTitle) {
+        const cleanTitle = String(row.indonesianTitle).trim();
+        const cleanSummary = String(row.indonesianSummary || row.indonesianTitle).trim();
+        if (hasCorruptJsonBleed2(cleanTitle) || hasCorruptJsonBleed2(cleanSummary)) {
+          continue;
+        }
+        out[row.id] = {
+          indonesianTitle: cleanTitle,
+          indonesianSummary: cleanSummary
+        };
+      }
+    }
+  }
+  return out;
+}
+async function interpretEconomicEvent(event) {
+  const ai = getGeminiClient();
+  const prompt = `Interpret this economic calendar release for macro, USD, and XAUUSD (Gold) traders in clear Indonesian institutional prose:
+Event: ${event.title}
+Country/Currency: ${event.country} (${event.currency})
+Impact: ${event.impact}
+Previous: ${event.previous}
+Forecast: ${event.forecast}
+Actual: ${event.actual}
+Variance: ${event.variance || "N/A"}`;
+  const { response } = await generateContentWithFallback(
+    ai,
+    (model, supportsThinkingLevel) => ({
+      model,
+      contents: prompt,
+      config: {
+        ...supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.LOW } } : {},
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: import_genai.Type.OBJECT,
+          properties: {
+            expectationComparison: { type: import_genai.Type.STRING },
+            usdImpact: { type: import_genai.Type.STRING },
+            goldImpact: { type: import_genai.Type.STRING },
+            xauBias: { type: import_genai.Type.STRING },
+            marketReaction: { type: import_genai.Type.STRING },
+            fundamentalFactors: { type: import_genai.Type.STRING }
+          }
+        }
+      }
+    }),
+    28e3,
+    "Interpretasi Kalender"
+  );
+  const parsed = JSON.parse((response.text ?? "{}").trim());
+  const rawBias = String(parsed.xauBias || "NEUTRAL").toUpperCase();
+  const xauBias = rawBias.includes("BULL") ? "BULLISH" : rawBias.includes("BEAR") ? "BEARISH" : "NEUTRAL";
+  return {
+    expectationComparison: parsed.expectationComparison || "In-line with Forecast",
+    usdImpact: parsed.usdImpact || "Reaksi USD diperkirakan netral.",
+    goldImpact: parsed.goldImpact || "Pantau respons US10Y & DXY.",
+    xauBias,
+    marketReaction: parsed.marketReaction || "Tunggu konfirmasi likuiditas awal setelah rilis.",
+    fundamentalFactors: parsed.fundamentalFactors || "Pantau ekspektasi suku bunga The Fed & real yield."
+  };
+}
+async function runSuryaAiChat(params) {
+  const ai = getGeminiClient();
+  const keySymbols = ["XAUUSD", "DXY", "US10Y", "US02Y", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SPX500", "VIX", "WTI"];
+  const marketSnapshot = keySymbols.map((sym) => {
+    const q = params.quotes[sym];
+    if (!q || !q.price) return `${sym}: unavailable`;
+    return `${sym}: ${q.price} (${q.changePercent >= 0 ? "+" : ""}${q.changePercent}%, ${q.source})`;
+  }).join("\n");
+  const newsContext = params.recentNews.slice(0, 5).map((n) => `- [${n.source}] ${n.indonesianTitle || n.originalTitle}`).join("\n");
+  const calContext = params.upcomingEvents.filter((e) => e.impact === "High").slice(0, 5).map((e) => `- ${e.currency} ${e.title} (${e.dateIso}) Prev: ${e.previous}, Fcst: ${e.forecast}, Act: ${e.actual}`).join("\n");
+  const systemInstruction = `You are SURYA AI, the institutional quantitative, technical, and macroeconomic intelligence assistant inside SURYA BAFFET TERMINAL (SBT).
+- Respond in the user's language (Indonesian or English) clearly and concisely.
+- Specialize in Macro & Fundamental Analysis (Fed, US02Y/US10Y, Real Yields, DXY, CPI/PCE/NFP), Technical & Smart Money Concepts (BOS/CHoCH, Order Blocks, FVG, Liquidity), and Chart Screenshot Analysis.
+- Ground price numbers in LIVE TERMINAL TELEMETRY below (never fabricate prices). Never present forecasts as guarantees.
+
+LIVE TERMINAL TELEMETRY:
+${marketSnapshot}
+
+LATEST MACRO RADAR:
+${newsContext || "No headlines loaded"}
+
+UPCOMING HIGH-IMPACT CALENDAR:
+${calContext || "No events loaded"}`;
+  const contents = [];
+  for (const h of params.history.slice(-8)) {
+    contents.push({
+      role: h.role === "assistant" ? "model" : "user",
+      parts: [{ text: h.content.slice(0, 1800) }]
+    });
+  }
+  const userParts = [];
+  if (params.imageBase64 && params.imageMimeType) {
+    const cleanBase64 = params.imageBase64.replace(/^data:[^;]+;base64,/, "");
+    userParts.push({
+      inlineData: {
+        mimeType: params.imageMimeType,
+        data: cleanBase64
+      }
+    });
+  }
+  userParts.push({ text: params.message });
+  contents.push({ role: "user", parts: userParts });
+  const { response, modelUsed } = await generateContentWithFallback(
+    ai,
+    (model, supportsThinkingLevel) => {
+      const config = {
+        systemInstruction
+      };
+      if (supportsThinkingLevel) {
+        config.thinkingConfig = { thinkingLevel: import_genai.ThinkingLevel.LOW };
+      }
+      if (params.useSearch) {
+        config.tools = [{ googleSearch: {} }];
+      }
+      return {
+        model,
+        contents,
+        config
+      };
+    },
+    26e3,
+    "Surya AI"
+  );
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const sources = [];
+  for (const c of chunks) {
+    if (c?.web?.uri) {
+      sources.push({ title: c.web.title || c.web.uri, uri: c.web.uri });
+    }
+  }
+  return {
+    reply: response.text || "Tidak dapat menghasilkan respons analisis.",
+    modelUsed,
+    sources
+  };
+}
+
+// server/newsAndCalendar.ts
+var fastParser = new import_rss_parser.default({
+  timeout: 2600,
+  headers: {
+    "User-Agent": "Mozilla/5.0 (compatible; SuryaBaffetTerminal/1.0)"
+  }
+});
+var secondaryParser = new import_rss_parser.default({
+  timeout: 2800,
+  headers: {
+    "User-Agent": "Mozilla/5.0 (compatible; SuryaBaffetTerminal/1.0)"
+  }
+});
+var FAST_REALTIME_FEEDS = [
+  {
+    name: "MarketWatch Real-Time",
+    url: "https://feeds.content.dowjones.io/public/rss/mw_realtimeheadlines",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Investing.com ID News",
+    url: "https://id.investing.com/rss/news.rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Investing.com ID Forex",
+    url: "https://id.investing.com/rss/news_1.rss",
+    defaultCategory: "US Dollar"
+  },
+  {
+    name: "Investing.com ID Komoditas",
+    url: "https://id.investing.com/rss/news_14.rss",
+    defaultCategory: "Commodities"
+  },
+  {
+    name: "Investing.com ID Kripto",
+    url: "https://id.investing.com/rss/news_301.rss",
+    defaultCategory: "Cryptocurrency"
+  },
+  {
+    name: "CoinTelegraph",
+    url: "https://cointelegraph.com/rss",
+    defaultCategory: "Cryptocurrency"
+  },
+  {
+    name: "CNBC Indonesia Market",
+    url: "https://www.cnbcindonesia.com/market/rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "CNBC Indonesia News",
+    url: "https://www.cnbcindonesia.com/news/rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "CNN Indonesia Ekonomi",
+    url: "https://www.cnnindonesia.com/ekonomi/rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Detik Finance",
+    url: "https://finance.detik.com/rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Antara Ekonomi",
+    url: "https://www.antaranews.com/rss/ekonomi.xml",
+    defaultCategory: "Global Economy"
+  }
+];
+var SECONDARY_FEEDS = [
+  {
+    name: "Investing.com News",
+    url: "https://www.investing.com/rss/news.rss",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Investing.com Forex",
+    url: "https://www.investing.com/rss/news_1.rss",
+    defaultCategory: "US Dollar"
+  },
+  {
+    name: "Investing.com Commodities",
+    url: "https://www.investing.com/rss/news_14.rss",
+    defaultCategory: "Commodities"
+  },
+  {
+    name: "Investing.com Crypto",
+    url: "https://www.investing.com/rss/news_301.rss",
+    defaultCategory: "Cryptocurrency"
+  },
+  {
+    name: "CNBC Markets",
+    url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "CNBC World Economy",
+    url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "BBC Business",
+    url: "https://feeds.bbci.co.uk/news/business/rss.xml",
+    defaultCategory: "Global Economy"
+  },
+  {
+    name: "Federal Reserve",
+    url: "https://www.federalreserve.gov/feeds/press_all.xml",
+    defaultCategory: "Federal Reserve"
+  },
+  {
+    name: "European Central Bank",
+    url: "https://www.ecb.europa.eu/rss/press.html",
+    defaultCategory: "Monetary Policy"
+  }
+];
+var TRANSLATION_DISK_CACHE_PATH = import_node_path.default.join("/tmp", "sbt-news-translations-id.json");
+var translationCache = /* @__PURE__ */ new Map();
+var rawPoolById = /* @__PURE__ */ new Map();
+var feedStatusBySource = /* @__PURE__ */ new Map();
+var retryCooldownById = /* @__PURE__ */ new Map();
+var newsCache = [];
+var newsLastUpdated = "";
+var lastNewsFetchMs = 0;
+var lastSecondaryFetchMs = 0;
+var newsFetchInFlight = null;
+var translationWorkerRunning = false;
+var translationWorkerNextAllowedMs = 0;
+var diskSaveTimer = null;
+var onNewsTranslatedCallback = null;
+var calendarCache = [];
+var calendarLastUpdated = "";
+var calendarSourceStatus = { source: "Forex Factory / FairEconomy Feed", ok: true, error: "" };
+var lastCalendarFetchMs = 0;
+function hasCorruptJsonBleed(s) {
+  return /"\s*:/.test(s) || /uriany/i.test(s) || /urianSummary/i.test(s);
+}
+function loadTranslationDiskCache() {
+  try {
+    if (!import_node_fs.default.existsSync(TRANSLATION_DISK_CACHE_PATH)) return;
+    const raw = import_node_fs.default.readFileSync(TRANSLATION_DISK_CACHE_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [id, entry] of Object.entries(parsed)) {
+        if (entry?.indonesianTitle && typeof entry.indonesianTitle === "string" && !hasCorruptJsonBleed(entry.indonesianTitle) && !hasCorruptJsonBleed(entry.indonesianSummary || "")) {
+          translationCache.set(id, {
+            indonesianTitle: entry.indonesianTitle,
+            indonesianSummary: entry.indonesianSummary || entry.indonesianTitle,
+            updatedAt: Number(entry.updatedAt || Date.now())
+          });
+        }
+      }
+    }
+  } catch {
+  }
+}
+function scheduleSaveTranslationDiskCache() {
+  if (diskSaveTimer) return;
+  diskSaveTimer = setTimeout(() => {
+    diskSaveTimer = null;
+    try {
+      const sorted = Array.from(translationCache.entries()).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 600);
+      const obj = {};
+      for (const [k, v] of sorted) obj[k] = v;
+      import_node_fs.default.writeFileSync(TRANSLATION_DISK_CACHE_PATH, JSON.stringify(obj), "utf8");
+    } catch {
+    }
+  }, 600);
+}
+loadTranslationDiskCache();
+function decodeHtmlEntities(text) {
+  return text.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;|&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+}
+function classifyCategory(title, summary, fallback) {
+  const text = `${title} ${summary}`.toLowerCase();
+  if (/gold|xau|bullion|precious metal|emas|antam|logam mulia/.test(text)) return "Gold Market";
+  if (/bitcoin|btc|crypto|ethereum|solana|xrp|etf.*crypto|kripto|aset digital/.test(text)) return "Cryptocurrency";
+  if (/federal reserve|\bfed\b|powell|fomc|the fed/.test(text)) return "Federal Reserve";
+  if (/inflation|cpi|pce|ppi|consumer price|inflasi|harga konsumen/.test(text)) return "Inflation";
+  if (/payroll|nfp|unemployment|jobless|labor|employment|tenaga kerja|pengangguran/.test(text)) return "Employment";
+  if (/interest rate|rate cut|rate hike|bps|basis point|suku bunga|bi rate/.test(text)) return "Interest Rates";
+  if (/monetary policy|central bank|ecb|boj|boe|lagarde|ueda|bank indonesia|kebijakan moneter|bank sentral/.test(text))
+    return "Monetary Policy";
+  if (/recession|contraction|hard landing|slowdown|resesi|perlambatan/.test(text)) return "Recession";
+  if (/war|tariff|sanction|geopolit|middle east|ukraine|taiwan|conflict|perang|tarif|geopolitik/.test(text))
+    return "Geopolitics";
+  if (/oil|crude|opec|silver|copper|commodit|minyak|perak|komoditas|nikel|batu bara/.test(text)) return "Commodities";
+  if (/dollar|dxy|greenback|usd|treasury|rupiah|dolar/.test(text)) return "US Dollar";
+  return fallback;
+}
+function classifyUrgency(title, summary) {
+  const text = `${title} ${summary}`.toLowerCase();
+  if (/emergency|surprise|fomc|rate decision|cpi|nfp|war|attack|crisis|crash|surge|breaking|darurat|krisis|anjlok|melonjak|perang/.test(text)) {
+    return "CRITICAL";
+  }
+  if (/fed|powell|inflation|treasury|yield|gold|bitcoin|recession|tariff|ecb|boj|inflasi|suku bunga|emas|rupiah|dolar|bank indonesia/.test(text)) {
+    return "HIGH";
+  }
+  if (/stock|market|oil|dollar|euro|yen|gdp|saham|ihsg|pasar|minyak|ekonomi/.test(text)) {
+    return "MEDIUM";
+  }
+  return "LOW";
+}
+function isTranslationVerifiedIndonesian(item) {
+  if (isNativeIndonesianFeed(item.source)) return true;
+  const cached = translationCache.get(item.id);
+  if (!cached) return false;
+  if (cached.indonesianTitle.trim().toLowerCase() === item.originalTitle.trim().toLowerCase()) {
+    return false;
+  }
+  return isLikelyIndonesianText(cached.indonesianTitle) || isLikelyIndonesianText(`${cached.indonesianTitle} ${cached.indonesianSummary}`);
+}
+function rebuildIndonesianNewsCache() {
+  const ready = [];
+  for (const raw of rawPoolById.values()) {
+    if (isNativeIndonesianFeed(raw.source)) {
+      ready.push({
+        ...raw,
+        indonesianTitle: raw.originalTitle,
+        indonesianSummary: raw.summary || raw.originalTitle
+      });
+      continue;
+    }
+    const cached = translationCache.get(raw.id);
+    if (cached && isTranslationVerifiedIndonesian(raw)) {
+      ready.push({
+        ...raw,
+        indonesianTitle: cached.indonesianTitle,
+        indonesianSummary: cached.indonesianSummary
+      });
+    }
+  }
+  newsCache = mergeAndSortRealtimeNews(ready, 60);
+  newsLastUpdated = (/* @__PURE__ */ new Date()).toISOString();
+}
+function getUntranslatedRawItems(limit = 25) {
+  const now = Date.now();
+  const candidates = Array.from(rawPoolById.values()).sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).slice(0, 80);
+  const pending = [];
+  for (const item of candidates) {
+    if (isNativeIndonesianFeed(item.source)) continue;
+    if (isTranslationVerifiedIndonesian(item)) continue;
+    const cooldownUntil = retryCooldownById.get(item.id) || 0;
+    if (cooldownUntil > now) continue;
+    pending.push(item);
+    if (pending.length >= limit) break;
+  }
+  return pending;
+}
+function triggerBackgroundTranslationWorker() {
+  if (translationWorkerRunning) return;
+  if (Date.now() < translationWorkerNextAllowedMs) return;
+  const pending = getUntranslatedRawItems(8);
+  if (pending.length === 0) return;
+  translationWorkerRunning = true;
+  void (async () => {
+    try {
+      const translatedMap = await translateNewsBatch(pending);
+      let applied = 0;
+      const now = Date.now();
+      for (const item of pending) {
+        const res = translatedMap[item.id];
+        if (res?.indonesianTitle && !hasCorruptJsonBleed(res.indonesianTitle) && !hasCorruptJsonBleed(res.indonesianSummary || "") && res.indonesianTitle.trim().toLowerCase() !== item.originalTitle.trim().toLowerCase() && (isLikelyIndonesianText(res.indonesianTitle) || isLikelyIndonesianText(`${res.indonesianTitle} ${res.indonesianSummary}`))) {
+          translationCache.set(item.id, {
+            indonesianTitle: res.indonesianTitle.trim(),
+            indonesianSummary: (res.indonesianSummary || res.indonesianTitle).trim(),
+            updatedAt: now
+          });
+          retryCooldownById.delete(item.id);
+          applied++;
+        } else {
+          retryCooldownById.set(item.id, now + 8e3);
+        }
+      }
+      if (applied > 0) {
+        scheduleSaveTranslationDiskCache();
+        rebuildIndonesianNewsCache();
+        onNewsTranslatedCallback?.(getNewsSnapshot());
+      }
+      translationWorkerNextAllowedMs = Date.now() + 800;
+    } catch (err) {
+      console.error("[MacroNews] Background Gemini translation error:", err instanceof Error ? err.message : err);
+      translationWorkerNextAllowedMs = Date.now() + 5e3;
+    } finally {
+      translationWorkerRunning = false;
+      if (getUntranslatedRawItems(1).length > 0 && Date.now() >= translationWorkerNextAllowedMs) {
+        setTimeout(triggerBackgroundTranslationWorker, 900);
+      }
+    }
+  })();
+}
+async function translateRemainingPoolItems(limit = 8) {
+  const candidates = Array.from(rawPoolById.values()).sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).filter((item) => !isNativeIndonesianFeed(item.source) && !isTranslationVerifiedIndonesian(item)).slice(0, limit);
+  if (candidates.length > 0) {
+    const translatedMap = await translateNewsBatch(candidates);
+    const now = Date.now();
+    for (const [id, val] of Object.entries(translatedMap)) {
+      const orig = rawPoolById.get(id);
+      if (val.indonesianTitle && (!orig || val.indonesianTitle.trim().toLowerCase() !== orig.originalTitle.trim().toLowerCase()) && (isLikelyIndonesianText(val.indonesianTitle) || isLikelyIndonesianText(`${val.indonesianTitle} ${val.indonesianSummary}`))) {
+        translationCache.set(id, {
+          indonesianTitle: val.indonesianTitle.trim(),
+          indonesianSummary: (val.indonesianSummary || val.indonesianTitle).trim(),
+          updatedAt: now
+        });
+        retryCooldownById.delete(id);
+      }
+    }
+    scheduleSaveTranslationDiskCache();
+    rebuildIndonesianNewsCache();
+    onNewsTranslatedCallback?.(getNewsSnapshot());
+  }
+  return getNewsSnapshot();
+}
+function getNewsSnapshot() {
+  const orderedFeeds = [...FAST_REALTIME_FEEDS, ...SECONDARY_FEEDS];
+  const feedStatus = orderedFeeds.map((f) => feedStatusBySource.get(f.name)).filter((s) => Boolean(s));
+  return {
+    items: newsCache,
+    lastUpdated: newsLastUpdated || (/* @__PURE__ */ new Date()).toISOString(),
+    feedStatus
+  };
+}
+function getCalendarSnapshot() {
+  return {
+    events: calendarCache,
+    lastUpdated: calendarLastUpdated || (/* @__PURE__ */ new Date()).toISOString(),
+    sourceStatus: calendarSourceStatus
+  };
+}
+async function pullFeedList(feeds, rssClient) {
+  await Promise.all(
+    feeds.map(async (feed) => {
+      try {
+        const parsed = await rssClient.parseURL(feed.url);
+        feedStatusBySource.set(feed.name, { source: feed.name, ok: true });
+        for (const entry of (parsed.items || []).slice(0, 8)) {
+          const originalTitle = decodeHtmlEntities(entry.title || "");
+          if (!originalTitle) continue;
+          const url = (entry.link || "").trim();
+          const id = import_node_crypto.default.createHash("sha1").update(`${feed.name}:${originalTitle}:${url}`).digest("hex").slice(0, 16);
+          const prev = rawPoolById.get(id) || newsCache.find((n) => n.id === id);
+          const rawSummary = decodeHtmlEntities(
+            (entry.contentSnippet || entry.content || entry.summary || "").replace(/<[^>]+>/g, " ")
+          ).slice(0, 360);
+          const publishedAtRaw = entry.isoDate || entry.pubDate || (/* @__PURE__ */ new Date()).toISOString();
+          const parsedDate = new Date(publishedAtRaw);
+          const safePublishedIso = Number.isNaN(parsedDate.getTime()) ? (/* @__PURE__ */ new Date()).toISOString() : parsedDate.toISOString();
+          const cachedTrans = translationCache.get(id);
+          const nativeId = isNativeIndonesianFeed(feed.name);
+          const item = {
+            id,
+            originalTitle,
+            indonesianTitle: nativeId ? originalTitle : cachedTrans?.indonesianTitle || prev?.indonesianTitle || originalTitle,
+            summary: rawSummary || originalTitle,
+            indonesianSummary: nativeId ? rawSummary || originalTitle : cachedTrans?.indonesianSummary || prev?.indonesianSummary || rawSummary || originalTitle,
+            source: feed.name,
+            publishedAt: safePublishedIso,
+            url,
+            category: classifyCategory(originalTitle, rawSummary, feed.defaultCategory),
+            urgency: classifyUrgency(originalTitle, rawSummary),
+            impactAnalysis: prev?.impactAnalysis
+          };
+          rawPoolById.set(id, item);
+          if (nativeId && !cachedTrans) {
+            translationCache.set(id, {
+              indonesianTitle: originalTitle,
+              indonesianSummary: rawSummary || originalTitle,
+              updatedAt: Date.now()
+            });
+          }
+        }
+      } catch (err) {
+        feedStatusBySource.set(feed.name, {
+          source: feed.name,
+          ok: false,
+          error: err instanceof Error ? err.message : "Feed timeout"
+        });
+      }
+    })
+  );
+}
+async function fetchMacroNews(force = false) {
+  if (!force && newsCache.length > 0 && Date.now() - lastNewsFetchMs < 850) {
+    return getNewsSnapshot();
+  }
+  if (newsFetchInFlight) {
+    return newsFetchInFlight;
+  }
+  newsFetchInFlight = (async () => {
+    const now = Date.now();
+    const shouldFetchSecondary = now - lastSecondaryFetchMs >= 12e3 || rawPoolById.size === 0;
+    if (shouldFetchSecondary) {
+      lastSecondaryFetchMs = now;
+      await Promise.all([
+        pullFeedList(FAST_REALTIME_FEEDS, fastParser),
+        pullFeedList(SECONDARY_FEEDS, secondaryParser)
+      ]);
+    } else {
+      await pullFeedList(FAST_REALTIME_FEEDS, fastParser);
+    }
+    if (rawPoolById.size > 160) {
+      const sorted = Array.from(rawPoolById.values()).sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).slice(0, 140);
+      rawPoolById.clear();
+      for (const item of sorted) rawPoolById.set(item.id, item);
+    }
+    lastNewsFetchMs = Date.now();
+    rebuildIndonesianNewsCache();
+    triggerBackgroundTranslationWorker();
+    return getNewsSnapshot();
+  })();
+  try {
+    return await newsFetchInFlight;
+  } finally {
+    newsFetchInFlight = null;
+  }
+}
+function updateNewsItemAnalysis(id, patch) {
+  const raw = rawPoolById.get(id);
+  if (raw) {
+    rawPoolById.set(id, { ...raw, ...patch });
+  }
+  const idx = newsCache.findIndex((n) => n.id === id);
+  if (idx !== -1) {
+    newsCache[idx] = { ...newsCache[idx], ...patch };
+  }
+  if (patch.indonesianTitle || patch.indonesianSummary) {
+    const target = raw || newsCache[idx];
+    if (target) {
+      translationCache.set(id, {
+        indonesianTitle: patch.indonesianTitle || target.indonesianTitle,
+        indonesianSummary: patch.indonesianSummary || target.indonesianSummary,
+        updatedAt: Date.now()
+      });
+      scheduleSaveTranslationDiskCache();
+      rebuildIndonesianNewsCache();
+    }
+  }
+}
+function getNewsItemById(id) {
+  return newsCache.find((n) => n.id === id) || rawPoolById.get(id);
+}
+var CURRENCY_TO_COUNTRY = {
+  USD: "United States",
+  EUR: "Eurozone",
+  GBP: "United Kingdom",
+  JPY: "Japan",
+  AUD: "Australia",
+  CAD: "Canada",
+  CHF: "Switzerland",
+  NZD: "New Zealand",
+  CNY: "China",
+  IDR: "Indonesia"
+};
+function computeVariance(actual, forecast) {
+  const a = parseFloat(actual.replace(/[^0-9.-]/g, ""));
+  const f = parseFloat(forecast.replace(/[^0-9.-]/g, ""));
+  if (Number.isNaN(a) || Number.isNaN(f)) return void 0;
+  const diff = a - f;
+  if (Math.abs(diff) < 1e-6) return "0.0 (In-line)";
+  const sign = diff > 0 ? "+" : "";
+  return `${sign}${diff.toFixed(2)}`;
+}
+async function fetchEconomicCalendar(force = false) {
+  if (!force && calendarCache.length > 0 && Date.now() - lastCalendarFetchMs < 3e5) {
+    return { events: calendarCache, lastUpdated: calendarLastUpdated, sourceStatus: calendarSourceStatus };
+  }
+  const existingInterpretations = new Map(
+    calendarCache.filter((e) => e.interpretation).map((e) => [e.id, e.interpretation])
+  );
+  const urls = [
+    "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+    "https://nfs.faireconomy.media/ff_calendar_nextweek.json"
+  ];
+  const collected = [];
+  let anyOk = false;
+  let lastError = "";
+  for (const url of urls) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8e3);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "SuryaBaffetTerminal/1.0" }
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        anyOk = true;
+        for (const item of data) {
+          const title = String(item.title || "").trim();
+          const currency = String(item.country || "USD").toUpperCase();
+          const dateIso = item.date ? new Date(item.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+          const id = import_node_crypto.default.createHash("sha1").update(`${title}:${currency}:${dateIso}`).digest("hex").slice(0, 14);
+          const impactRaw = String(item.impact || "Low");
+          const impact = impactRaw === "High" ? "High" : impactRaw === "Medium" ? "Medium" : "Low";
+          const actual = String(item.actual || "").trim();
+          const forecast = String(item.forecast || "").trim();
+          const previous = String(item.previous || "").trim();
+          let category = "Macro Release";
+          const lower = title.toLowerCase();
+          if (/cpi|pce|ppi|inflation/.test(lower)) category = "Inflation";
+          else if (/fomc|rate|fed|ecb|boj|boe|speech|minutes/.test(lower)) category = "Central Bank";
+          else if (/payroll|nfp|unemployment|jobless|employment|adp/.test(lower)) category = "Employment";
+          else if (/pmi|ism|gdp|retail sales|durable/.test(lower)) category = "Growth & Activity";
+          collected.push({
+            id,
+            title,
+            country: CURRENCY_TO_COUNTRY[currency] || currency,
+            currency,
+            dateIso,
+            impact,
+            category,
+            previous: previous || "--",
+            forecast: forecast || "--",
+            actual: actual || "--",
+            variance: actual && forecast ? computeVariance(actual, forecast) : void 0,
+            source: "Forex Factory Feed",
+            interpretation: existingInterpretations.get(id)
+          });
+        }
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : "Calendar feed error";
+    }
+  }
+  if (anyOk && collected.length > 0) {
+    calendarCache = collected.sort((a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime());
+    calendarLastUpdated = (/* @__PURE__ */ new Date()).toISOString();
+    lastCalendarFetchMs = Date.now();
+    calendarSourceStatus = { source: "Forex Factory / FairEconomy Feed", ok: true, error: "" };
+  } else {
+    calendarSourceStatus = {
+      source: "Forex Factory / FairEconomy Feed",
+      ok: false,
+      error: lastError || "Unable to reach calendar feed"
+    };
+  }
+  return {
+    events: calendarCache,
+    lastUpdated: calendarLastUpdated || (/* @__PURE__ */ new Date()).toISOString(),
+    sourceStatus: calendarSourceStatus
+  };
+}
+function getCalendarEventById(id) {
+  return calendarCache.find((e) => e.id === id);
+}
+function updateCalendarEventInterpretation(id, interpretation) {
+  const idx = calendarCache.findIndex((e) => e.id === id);
+  if (idx !== -1) {
+    calendarCache[idx] = { ...calendarCache[idx], interpretation };
+  }
+}
+
+// server/marketData.ts
+var quoteCache = {};
+var dailyStatsCache = {};
+var historyCache = {};
+var wss = null;
+var lastWsHeartbeat = 0;
+var swissquoteInFlight = false;
+var cryptoFastInFlight = false;
+var yahooLoopInFlight = false;
+var lastQuotesUpdateMs = 0;
+var serverlessPollInFlight = null;
+function estimateSpread(symbol, price) {
+  if (symbol === "XAUUSD") return 0.35;
+  if (symbol === "XAGUSD") return 0.025;
+  if (symbol.endsWith("JPY")) return 0.015;
+  if (price > 0 && price < 1e-3) return Number((price * 1e-3).toFixed(8));
+  if (symbol.includes("USD") && price < 5) return 12e-5;
+  if (symbol.startsWith("BTC") || symbol.startsWith("ETH")) return Number((price * 2e-4).toFixed(2));
+  return Number(Math.max(1e-4, price * 3e-4).toFixed(4));
+}
+function broadcastMessage(payloadObj) {
+  if (!wss || wss.clients.size === 0) return;
+  const payload = JSON.stringify(payloadObj);
+  for (const client of wss.clients) {
+    if (client.readyState === import_ws.WebSocket.OPEN) {
+      client.send(payload);
+    }
+  }
+}
+function broadcastQuote(quote) {
+  broadcastMessage({ type: "quote", data: quote });
+}
+async function fetchJsonWithTimeout(url, timeoutMs = 8e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; SuryaBaffetTerminal/1.0)",
+        Accept: "application/json"
+      }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchCryptoQuotes() {
+  const cryptoInstruments = INSTRUMENTS.filter((i) => i.assetClass === "CRYPTO" && i.binanceSymbol);
+  const symbolsParam = encodeURIComponent(JSON.stringify(cryptoInstruments.map((i) => i.binanceSymbol)));
+  try {
+    const data = await fetchJsonWithTimeout(
+      `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${symbolsParam}`,
+      6e3
+    );
+    if (Array.isArray(data)) {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      for (const item of data) {
+        const inst = cryptoInstruments.find((i) => i.binanceSymbol === item.symbol);
+        if (!inst) continue;
+        const price = Number(item.lastPrice);
+        if (!Number.isFinite(price) || price <= 0) continue;
+        const spread = estimateSpread(inst.symbol, price);
+        const quote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid: Number((price - spread / 2).toFixed(inst.decimals)),
+          ask: Number((price + spread / 2).toFixed(inst.decimals)),
+          spread,
+          change: Number(item.priceChange),
+          changePercent: Number(item.priceChangePercent),
+          high24h: Number(item.highPrice),
+          low24h: Number(item.lowPrice),
+          volume: Number(item.volume),
+          marketOpen: true,
+          source: "Binance Spot",
+          feedStatus: Date.now() - lastWsHeartbeat < 15e3 ? "LIVE_WS" : "LIVE_POLL",
+          lastUpdated: now,
+          decimals: inst.decimals
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+      }
+      return;
+    }
+  } catch {
+    await Promise.allSettled(
+      cryptoInstruments.slice(0, 12).map(async (inst) => {
+        try {
+          const pair = `${inst.symbol.replace("USD", "")}-USD`;
+          const [stats, ticker] = await Promise.all([
+            fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/stats`, 2800),
+            fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/ticker`, 2800)
+          ]);
+          const price = Number(ticker.price);
+          if (!Number.isFinite(price) || price <= 0) return;
+          const open = Number(stats.open) || price;
+          const bid = Number(ticker.bid) || price;
+          const ask = Number(ticker.ask) || price;
+          const quote = {
+            symbol: inst.symbol,
+            name: inst.name,
+            assetClass: inst.assetClass,
+            price,
+            bid,
+            ask,
+            spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+            change: Number((price - open).toFixed(inst.decimals)),
+            changePercent: open > 0 ? Number(((price - open) / open * 100).toFixed(2)) : 0,
+            high24h: Number(stats.high) || price,
+            low24h: Number(stats.low) || price,
+            volume: Number(stats.volume) || 0,
+            marketOpen: true,
+            source: "Coinbase Exchange",
+            feedStatus: "LIVE_POLL",
+            lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+            decimals: inst.decimals
+          };
+          quoteCache[inst.symbol] = quote;
+          broadcastQuote(quote);
+        } catch (err) {
+          if (quoteCache[inst.symbol]) {
+            quoteCache[inst.symbol].feedStatus = "CACHED";
+            quoteCache[inst.symbol].error = err instanceof Error ? err.message : "Feed unavailable";
+          }
+        }
+      })
+    );
+  }
+}
+async function fetchCryptoQuotesFast() {
+  if (cryptoFastInFlight) return;
+  cryptoFastInFlight = true;
+  try {
+    const cryptoInstruments = INSTRUMENTS.filter((i) => i.assetClass === "CRYPTO" && i.binanceSymbol);
+    const symbolsParam = encodeURIComponent(JSON.stringify(cryptoInstruments.map((i) => i.binanceSymbol)));
+    const data = await fetchJsonWithTimeout(
+      `https://data-api.binance.vision/api/v3/ticker/bookTicker?symbols=${symbolsParam}`,
+      2500
+    );
+    if (!Array.isArray(data)) return;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    for (const item of data) {
+      const inst = cryptoInstruments.find((i) => i.binanceSymbol === item.symbol);
+      if (!inst) continue;
+      const bid = Number(item.bidPrice);
+      const ask = Number(item.askPrice);
+      if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) continue;
+      const mid = Number(((bid + ask) / 2).toFixed(inst.decimals));
+      const existing = quoteCache[inst.symbol];
+      const openRef = existing && existing.price > 0 ? existing.price - existing.change : mid;
+      const change = Number((mid - openRef).toFixed(inst.decimals));
+      const changePercent = openRef > 0 ? Number((change / openRef * 100).toFixed(2)) : 0;
+      const quote = {
+        symbol: inst.symbol,
+        name: inst.name,
+        assetClass: inst.assetClass,
+        price: mid,
+        bid: Number(bid.toFixed(inst.decimals)),
+        ask: Number(ask.toFixed(inst.decimals)),
+        spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+        change,
+        changePercent,
+        high24h: existing?.high24h ? Math.max(existing.high24h, mid) : mid,
+        low24h: existing?.low24h && existing.low24h > 0 ? Math.min(existing.low24h, mid) : mid,
+        volume: existing?.volume || 0,
+        marketOpen: true,
+        source: "Binance Spot",
+        feedStatus: Date.now() - lastWsHeartbeat < 5e3 ? "LIVE_WS" : "LIVE_POLL",
+        lastUpdated: now,
+        decimals: inst.decimals
+      };
+      const changed = !existing || existing.price !== mid || existing.bid !== quote.bid || existing.ask !== quote.ask;
+      quoteCache[inst.symbol] = quote;
+      if (changed) broadcastQuote(quote);
+    }
+  } catch {
+  } finally {
+    cryptoFastInFlight = false;
+  }
+}
+async function fetchSwissquoteQuotes() {
+  if (swissquoteInFlight) return;
+  swissquoteInFlight = true;
+  try {
+    const spotInstruments = INSTRUMENTS.filter((i) => Boolean(i.swissquoteSymbol));
+    await Promise.allSettled(
+      spotInstruments.map(async (inst) => {
+        try {
+          const data = await fetchJsonWithTimeout(
+            `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${inst.swissquoteSymbol}`,
+            2500
+          );
+          const topo = Array.isArray(data) ? data[0] : null;
+          const profiles = topo?.spreadProfilePrices;
+          if (!Array.isArray(profiles) || profiles.length === 0) return;
+          const chosen = profiles.find((p) => p.spreadProfile === "prime") || profiles.find((p) => p.spreadProfile === "premium") || profiles[0];
+          const bid = Number(chosen.bid);
+          const ask = Number(chosen.ask);
+          if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) return;
+          const mid = Number(((bid + ask) / 2).toFixed(inst.decimals));
+          const spread = Number(Math.max(0, ask - bid).toFixed(inst.decimals));
+          const stats = dailyStatsCache[inst.symbol];
+          const existing = quoteCache[inst.symbol];
+          const prevClose = stats?.prevClose || (existing?.price ? existing.price - existing.change : mid);
+          const change = Number((mid - prevClose).toFixed(inst.decimals));
+          const changePercent = prevClose > 0 ? Number((change / prevClose * 100).toFixed(2)) : 0;
+          const high24h = Number(
+            Math.max(stats?.high24h || 0, existing?.high24h || 0, mid).toFixed(inst.decimals)
+          );
+          const low24h = Number(
+            Math.min(stats?.low24h || Infinity, existing?.low24h || Infinity, mid).toFixed(inst.decimals)
+          );
+          const priceChanged = !existing || existing.price !== mid || existing.bid !== Number(bid.toFixed(inst.decimals)) || existing.ask !== Number(ask.toFixed(inst.decimals));
+          const quote = {
+            symbol: inst.symbol,
+            name: inst.name,
+            assetClass: inst.assetClass,
+            price: mid,
+            bid: Number(bid.toFixed(inst.decimals)),
+            ask: Number(ask.toFixed(inst.decimals)),
+            spread,
+            change,
+            changePercent,
+            high24h: Number.isFinite(high24h) ? high24h : mid,
+            low24h: Number.isFinite(low24h) ? low24h : mid,
+            volume: stats?.volume || existing?.volume || 0,
+            marketOpen: stats?.marketOpen ?? true,
+            source: "Swissquote Spot",
+            feedStatus: "LIVE_WS",
+            lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+            decimals: inst.decimals
+          };
+          quoteCache[inst.symbol] = quote;
+          if (priceChanged) {
+            broadcastQuote(quote);
+          }
+        } catch {
+        }
+      })
+    );
+  } finally {
+    swissquoteInFlight = false;
+  }
+}
+async function fetchYahooQuote(symbol) {
+  const inst = getInstrument(symbol);
+  if (process.env.TWELVE_DATA_API_KEY && inst.twelveDataSymbol) {
+    try {
+      const td = await fetchJsonWithTimeout(
+        `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(inst.twelveDataSymbol)}&apikey=${process.env.TWELVE_DATA_API_KEY}`,
+        5e3
+      );
+      if (td && td.close && !td.code) {
+        const price = Number(td.close);
+        const prev = Number(td.previous_close) || price;
+        const spread = estimateSpread(inst.symbol, price);
+        const quote = {
+          symbol: inst.symbol,
+          name: inst.name,
+          assetClass: inst.assetClass,
+          price,
+          bid: Number((price - spread / 2).toFixed(inst.decimals)),
+          ask: Number((price + spread / 2).toFixed(inst.decimals)),
+          spread,
+          change: Number((price - prev).toFixed(inst.decimals)),
+          changePercent: Number(td.percent_change) || 0,
+          high24h: Number(td.high) || price,
+          low24h: Number(td.low) || price,
+          volume: Number(td.volume) || 0,
+          marketOpen: td.is_market_open ?? true,
+          source: "Twelve Data",
+          feedStatus: "LIVE_POLL",
+          lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+          decimals: inst.decimals
+        };
+        quoteCache[inst.symbol] = quote;
+        broadcastQuote(quote);
+        return;
+      }
+    } catch {
+    }
+  }
+  try {
+    const data = await fetchJsonWithTimeout(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=1m&range=1d`,
+      3200
+    );
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (!meta || typeof meta.regularMarketPrice !== "number") {
+      throw new Error("Empty Yahoo Finance meta");
+    }
+    const yahooPrice = Number(meta.regularMarketPrice);
+    const yahooPrev = Number(meta.chartPreviousClose || meta.previousClose || yahooPrice);
+    const yahooHigh = Number((meta.regularMarketDayHigh || yahooPrice).toFixed(inst.decimals));
+    const yahooLow = Number((meta.regularMarketDayLow || yahooPrice).toFixed(inst.decimals));
+    const isMarketOpen = meta.marketState === "REGULAR" || inst.assetClass === "FOREX" || inst.assetClass === "COMMODITIES";
+    const existingSpot = quoteCache[inst.symbol];
+    if (inst.swissquoteSymbol && existingSpot?.source === "Swissquote Spot" && existingSpot.price > 0) {
+      const basis = existingSpot.price - yahooPrice;
+      const adjPrev = Number((yahooPrev + basis).toFixed(inst.decimals));
+      dailyStatsCache[inst.symbol] = {
+        prevClose: adjPrev,
+        high24h: Number((yahooHigh + basis).toFixed(inst.decimals)),
+        low24h: Number((yahooLow + basis).toFixed(inst.decimals)),
+        volume: Number(meta.regularMarketVolume || 0),
+        marketOpen: isMarketOpen
+      };
+      return;
+    }
+    const change = yahooPrice - yahooPrev;
+    const changePercent = yahooPrev > 0 ? change / yahooPrev * 100 : 0;
+    const spread = estimateSpread(inst.symbol, yahooPrice);
+    const quote = {
+      symbol: inst.symbol,
+      name: inst.name,
+      assetClass: inst.assetClass,
+      price: Number(yahooPrice.toFixed(inst.decimals)),
+      bid: Number((yahooPrice - spread / 2).toFixed(inst.decimals)),
+      ask: Number((yahooPrice + spread / 2).toFixed(inst.decimals)),
+      spread,
+      change: Number(change.toFixed(inst.decimals)),
+      changePercent: Number(changePercent.toFixed(2)),
+      high24h: yahooHigh,
+      low24h: yahooLow,
+      volume: Number(meta.regularMarketVolume || 0),
+      marketOpen: isMarketOpen,
+      source: "Yahoo Finance",
+      feedStatus: "LIVE_POLL",
+      lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+      decimals: inst.decimals
+    };
+    quoteCache[inst.symbol] = quote;
+    broadcastQuote(quote);
+  } catch (err) {
+    if (quoteCache[inst.symbol]) {
+      quoteCache[inst.symbol] = {
+        ...quoteCache[inst.symbol],
+        feedStatus: "CACHED",
+        error: err instanceof Error ? err.message : "Upstream quote error"
+      };
+    } else {
+      quoteCache[inst.symbol] = {
+        symbol: inst.symbol,
+        name: inst.name,
+        assetClass: inst.assetClass,
+        price: 0,
+        bid: 0,
+        ask: 0,
+        spread: 0,
+        change: 0,
+        changePercent: 0,
+        high24h: 0,
+        low24h: 0,
+        volume: 0,
+        marketOpen: false,
+        source: "Unavailable",
+        feedStatus: "DISCONNECTED",
+        lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+        decimals: inst.decimals,
+        error: err instanceof Error ? err.message : "Feed unavailable"
+      };
+    }
+  }
+}
+async function refreshTraditionalFast() {
+  if (yahooLoopInFlight) return;
+  yahooLoopInFlight = true;
+  try {
+    const nonCrypto = INSTRUMENTS.filter((i) => i.assetClass !== "CRYPTO" && !i.swissquoteSymbol);
+    await Promise.allSettled(nonCrypto.map((inst) => fetchYahooQuote(inst.symbol)));
+  } finally {
+    yahooLoopInFlight = false;
+  }
+}
+async function refreshAllQuotes() {
+  const nonCrypto = INSTRUMENTS.filter((i) => i.assetClass !== "CRYPTO");
+  const pullAll = Promise.allSettled([
+    fetchCryptoQuotes(),
+    fetchSwissquoteQuotes(),
+    ...nonCrypto.map((inst) => fetchYahooQuote(inst.symbol))
+  ]);
+  await Promise.race([
+    pullAll,
+    new Promise((resolve) => setTimeout(resolve, 6e3))
+  ]);
+  lastQuotesUpdateMs = Date.now();
+  return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
+}
+async function getQuotesForSymbols(symbols) {
+  if (Object.keys(quoteCache).length === 0) {
+    await refreshAllQuotes();
+  } else if (Date.now() - lastQuotesUpdateMs >= 900) {
+    if (!serverlessPollInFlight) {
+      serverlessPollInFlight = Promise.allSettled([
+        fetchSwissquoteQuotes(),
+        fetchCryptoQuotesFast(),
+        refreshTraditionalFast()
+      ]).then(() => {
+        lastQuotesUpdateMs = Date.now();
+      }).finally(() => {
+        serverlessPollInFlight = null;
+      });
+    }
+    await serverlessPollInFlight;
+  }
+  if (!symbols || symbols.length === 0) {
+    return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
+  }
+  const missing = symbols.filter((s) => !quoteCache[s] || quoteCache[s].feedStatus === "DISCONNECTED");
+  if (missing.length > 0) {
+    await Promise.allSettled(missing.map((s) => fetchYahooQuote(s)));
+  }
+  return symbols.map((s) => quoteCache[s]).filter(Boolean);
+}
+function getCachedQuotesMap() {
+  return { ...quoteCache };
+}
+function mapTimeframeToBinance(tf) {
+  switch (tf) {
+    case "1s":
+    case "5s":
+    case "15s":
+    case "30s":
+    case "1m":
+      return { interval: "1m", sec: 60 };
+    case "3m":
+      return { interval: "3m", sec: 180 };
+    case "5m":
+      return { interval: "5m", sec: 300 };
+    case "15m":
+      return { interval: "15m", sec: 900 };
+    case "30m":
+    case "45m":
+      return { interval: "30m", sec: 1800 };
+    case "1h":
+      return { interval: "1h", sec: 3600 };
+    case "2h":
+      return { interval: "2h", sec: 7200 };
+    case "4h":
+      return { interval: "4h", sec: 14400 };
+    case "1D":
+      return { interval: "1d", sec: 86400 };
+    case "1W":
+      return { interval: "1w", sec: 604800 };
+    case "1M":
+      return { interval: "1M", sec: 2592e3 };
+  }
+}
+function mapTimeframeToYahoo(tf) {
+  switch (tf) {
+    case "1s":
+    case "5s":
+    case "15s":
+    case "30s":
+    case "1m":
+      return { interval: "1m", range: "5d" };
+    case "3m":
+    case "5m":
+      return { interval: "5m", range: "1mo" };
+    case "15m":
+      return { interval: "15m", range: "1mo" };
+    case "30m":
+    case "45m":
+      return { interval: "30m", range: "1mo" };
+    case "1h":
+    case "2h":
+    case "4h":
+      return { interval: "1h", range: "6mo" };
+    case "1D":
+      return { interval: "1d", range: "2y" };
+    case "1W":
+      return { interval: "1wk", range: "5y" };
+    case "1M":
+      return { interval: "1mo", range: "10y" };
+  }
+}
+function resolveHistoricalYahooTimeframe(tf, targetEndSec) {
+  const ageDays = (Date.now() / 1e3 - targetEndSec) / 86400;
+  if (["1s", "5s", "15s", "30s", "1m"].includes(tf) && ageDays > 6) {
+    return ageDays > 700 ? "1D" : "1h";
+  }
+  if (["3m", "5m", "15m", "30m", "45m"].includes(tf) && ageDays > 55) {
+    return ageDays > 700 ? "1D" : "1h";
+  }
+  if (["1h", "2h", "4h"].includes(tf) && ageDays > 700) {
+    return "1D";
+  }
+  return tf;
+}
+function aggregateBars(bars, groupCount) {
+  if (groupCount <= 1) return bars;
+  const out = [];
+  for (let i = 0; i < bars.length; i += groupCount) {
+    const chunk = bars.slice(i, i + groupCount);
+    if (chunk.length === 0) continue;
+    out.push({
+      time: chunk[0].time,
+      open: chunk[0].open,
+      high: Math.max(...chunk.map((c) => c.high)),
+      low: Math.min(...chunk.map((c) => c.low)),
+      close: chunk[chunk.length - 1].close,
+      volume: chunk.reduce((acc, c) => acc + c.volume, 0)
+    });
+  }
+  return out;
+}
+async function fetchChartHistory(symbol, timeframe, limit = 350, endTimeSec) {
+  const hasReplayTarget = typeof endTimeSec === "number" && Number.isFinite(endTimeSec) && endTimeSec > 0;
+  const cacheKey = hasReplayTarget ? `${symbol}_${timeframe}_replay_${Math.floor(endTimeSec / 60)}` : `${symbol}_${timeframe}`;
+  const cached = historyCache[cacheKey];
+  const cacheMaxAge = hasReplayTarget ? 3e5 : 12e3;
+  if (cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+    return {
+      bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+      source: cached.source,
+      feedStatus: cached.feedStatus,
+      lastUpdated: new Date(cached.fetchedAt).toISOString(),
+      cutoffIndex: cached.cutoffIndex,
+      effectiveTimeframe: cached.effectiveTimeframe
+    };
+  }
+  const inst = getInstrument(symbol);
+  if (inst.binanceSymbol) {
+    try {
+      const { interval } = mapTimeframeToBinance(timeframe);
+      if (hasReplayTarget) {
+        const half = Math.min(240, Math.max(120, Math.floor(limit / 2)));
+        const targetMs = Math.floor(endTimeSec * 1e3);
+        const [pastRaw, futureRaw] = await Promise.all([
+          fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&endTime=${targetMs}&limit=${half}`,
+            8e3
+          ).catch(() => []),
+          fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&startTime=${targetMs + 1}&limit=${half}`,
+            8e3
+          ).catch(() => [])
+        ]);
+        const mapKline = (k) => ({
+          time: Math.floor(Number(k[0]) / 1e3),
+          open: Number(k[1]),
+          high: Number(k[2]),
+          low: Number(k[3]),
+          close: Number(k[4]),
+          volume: Number(k[5])
+        });
+        let pastBars = Array.isArray(pastRaw) ? pastRaw.map(mapKline) : [];
+        let futureBars = Array.isArray(futureRaw) ? futureRaw.map(mapKline) : [];
+        if (pastBars.length === 0 && futureBars.length > 0) {
+          pastBars = futureBars.slice(0, Math.min(60, Math.floor(futureBars.length / 2)));
+          futureBars = futureBars.slice(pastBars.length);
+        }
+        const mergedMap = /* @__PURE__ */ new Map();
+        for (const b of [...pastBars, ...futureBars]) mergedMap.set(b.time, b);
+        const bars = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
+        if (bars.length > 0) {
+          const cutoffIndex = Math.max(15, Math.min(bars.length, pastBars.length || Math.floor(bars.length / 2)));
+          historyCache[cacheKey] = {
+            bars,
+            source: "Binance Historical Replay",
+            feedStatus: "LIVE_POLL",
+            fetchedAt: Date.now(),
+            cutoffIndex,
+            effectiveTimeframe: timeframe
+          };
+          return {
+            bars,
+            source: "Binance Historical Replay",
+            feedStatus: "LIVE_POLL",
+            lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+            cutoffIndex,
+            effectiveTimeframe: timeframe
+          };
+        }
+      } else {
+        const raw = await fetchJsonWithTimeout(
+          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 500)}`,
+          8e3
+        );
+        if (Array.isArray(raw) && raw.length > 0) {
+          const bars = raw.map((k) => ({
+            time: Math.floor(Number(k[0]) / 1e3),
+            open: Number(k[1]),
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4]),
+            volume: Number(k[5])
+          }));
+          const feedStatus = Date.now() - lastWsHeartbeat < 15e3 ? "LIVE_WS" : "LIVE_POLL";
+          historyCache[cacheKey] = { bars, source: "Binance Spot", feedStatus, fetchedAt: Date.now() };
+          return { bars, source: "Binance Spot", feedStatus, lastUpdated: (/* @__PURE__ */ new Date()).toISOString() };
+        }
+      }
+    } catch {
+    }
+  }
+  try {
+    const effectiveTf = hasReplayTarget ? resolveHistoricalYahooTimeframe(timeframe, endTimeSec) : timeframe;
+    const { interval, range } = mapTimeframeToYahoo(effectiveTf);
+    let yahooUrl;
+    if (hasReplayTarget) {
+      const tfSec = timeframeToSeconds(effectiveTf);
+      const nowSec = Math.floor(Date.now() / 1e3);
+      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 210));
+      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 210));
+      yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&period1=${period1}&period2=${Math.max(period1 + tfSec * 10, period2)}`;
+    } else {
+      yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&range=${range}`;
+    }
+    const data = await fetchJsonWithTimeout(yahooUrl, 9e3);
+    const result = data?.chart?.result?.[0];
+    const timestamps = result?.timestamp || [];
+    const quote = result?.indicators?.quote?.[0];
+    if (!quote || timestamps.length === 0) {
+      throw new Error("No historical candle bars returned for the selected date range");
+    }
+    let bars = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i] ?? 0;
+      if (o == null || h == null || l == null || c == null) continue;
+      bars.push({
+        time: timestamps[i],
+        open: Number(o),
+        high: Number(h),
+        low: Number(l),
+        close: Number(c),
+        volume: Number(v)
+      });
+    }
+    if (effectiveTf === "2h") bars = aggregateBars(bars, 2);
+    if (effectiveTf === "4h") bars = aggregateBars(bars, 4);
+    const deduped = [];
+    let lastT = 0;
+    for (const b of bars) {
+      if (b.time > lastT) {
+        deduped.push(b);
+        lastT = b.time;
+      }
+    }
+    let sliced = hasReplayTarget ? deduped : deduped.slice(-limit);
+    let sourceLabel = hasReplayTarget ? "Yahoo Historical Replay" : "Yahoo Finance";
+    let feedStatus = "LIVE_POLL";
+    const isRecentLive = !hasReplayTarget || Date.now() / 1e3 - endTimeSec < 86400 * 2;
+    if (inst.swissquoteSymbol && isRecentLive) {
+      if (!quoteCache[symbol] || quoteCache[symbol].source !== "Swissquote Spot") {
+        await fetchSwissquoteQuotes();
+      }
+      const spot = quoteCache[symbol];
+      if (spot?.source === "Swissquote Spot" && spot.price > 0) {
+        sliced = rebaseBarsToSpotPrice(sliced, spot.price).map((b) => ({
+          ...b,
+          open: Number(b.open.toFixed(inst.decimals)),
+          high: Number(b.high.toFixed(inst.decimals)),
+          low: Number(b.low.toFixed(inst.decimals)),
+          close: Number(b.close.toFixed(inst.decimals))
+        }));
+        sourceLabel = "Swissquote Spot";
+        feedStatus = "LIVE_WS";
+      }
+    }
+    let cutoffIndex;
+    if (hasReplayTarget && sliced.length > 0) {
+      const idx = sliced.findIndex((b) => b.time >= endTimeSec);
+      cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
+    }
+    historyCache[cacheKey] = {
+      bars: sliced,
+      source: sourceLabel,
+      feedStatus,
+      fetchedAt: Date.now(),
+      cutoffIndex,
+      effectiveTimeframe: effectiveTf
+    };
+    return {
+      bars: sliced,
+      source: sourceLabel,
+      feedStatus,
+      lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+      cutoffIndex,
+      effectiveTimeframe: effectiveTf
+    };
+  } catch (err) {
+    if (cached) {
+      return {
+        bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+        source: cached.source,
+        feedStatus: "CACHED",
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        cutoffIndex: cached.cutoffIndex,
+        effectiveTimeframe: cached.effectiveTimeframe,
+        error: err instanceof Error ? err.message : "Upstream history fetch failed"
+      };
+    }
+    return {
+      bars: [],
+      source: "Unavailable",
+      feedStatus: "DISCONNECTED",
+      lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+      error: err instanceof Error ? err.message : "Failed to fetch market history"
+    };
+  }
+}
+
+// server/store.ts
+var import_node_crypto2 = __toESM(require("node:crypto"), 1);
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+var IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL_ENV);
+var DATA_DIR = IS_SERVERLESS ? "/tmp/sbt-data" : import_node_path2.default.resolve(process.cwd(), "data");
+var STORE_PATH = import_node_path2.default.join(DATA_DIR, "sbt-store.json");
+var SESSION_SECRET = process.env.SESSION_SECRET || import_node_crypto2.default.randomBytes(32).toString("hex");
+function getTierLimits(tier) {
+  switch (tier) {
+    case "FREE":
+      return {
+        maxIndicators: 3,
+        maxWatchlists: 1,
+        maxAlerts: 3,
+        maxAiPerDay: 15,
+        allowMultiLayout: false,
+        allowAdvancedMacro: false,
+        historicalBars: 180
+      };
+    case "PRO":
+      return {
+        maxIndicators: 99,
+        maxWatchlists: 10,
+        maxAlerts: 50,
+        maxAiPerDay: 150,
+        allowMultiLayout: true,
+        allowAdvancedMacro: true,
+        historicalBars: 500
+      };
+    case "INSTITUTIONAL":
+      return {
+        maxIndicators: 999,
+        maxWatchlists: 50,
+        maxAlerts: 500,
+        maxAiPerDay: 1e3,
+        allowMultiLayout: true,
+        allowAdvancedMacro: true,
+        historicalBars: 1e3
+      };
+  }
+}
+function createDefaultWorkspace() {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  return {
+    watchlists: [
+      {
+        id: "wl_macro_core",
+        name: "Institutional Macro Core",
+        symbols: ["XAUUSD", "DXY", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SOLUSD", "SPX500", "US10Y", "WTI"]
+      },
+      {
+        id: "wl_crypto_247",
+        name: "Crypto Spot 24/7",
+        symbols: ["BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "AVAXUSD", "ADAUSD", "DOGEUSD", "LINKUSD", "DOTUSD", "TONUSD", "SUIUSD", "LTCUSD", "NEARUSD", "TRXUSD", "UNIUSD", "PEPEUSD", "SHIBUSD"]
+      },
+      {
+        id: "wl_idx_equities",
+        name: "Global & IDX Equities",
+        symbols: ["NVDA", "AAPL", "MSFT", "NAS100", "BBCA.JK", "BBRI.JK", "TLKM.JK"]
+      }
+    ],
+    layouts: [
+      {
+        id: "layout_default",
+        name: "Gold & Macro Dual View",
+        grid: "1x1",
+        panes: [
+          {
+            paneId: "pane_1",
+            symbol: "XAUUSD",
+            timeframe: "15m",
+            chartType: "candlestick",
+            indicators: [
+              {
+                instanceId: "ema_20_init",
+                id: "EMA",
+                name: "Exponential Moving Average (EMA)",
+                category: "Trend",
+                placement: "overlay",
+                visible: true,
+                color: "#2962FF",
+                source: "close",
+                lineWidth: 2,
+                lineStyle: "solid",
+                opacity: 1,
+                params: { period: 20 }
+              },
+              {
+                instanceId: "rsi_14_init",
+                id: "RSI",
+                name: "Relative Strength Index (RSI)",
+                category: "Momentum",
+                placement: "oscillator",
+                visible: true,
+                color: "#06B6D4",
+                source: "close",
+                lineWidth: 2,
+                lineStyle: "solid",
+                opacity: 1,
+                params: { period: 14 }
+              }
+            ]
+          }
+        ],
+        updatedAt: now
+      }
+    ],
+    chartAppearance: { ...DEFAULT_CHART_APPEARANCE },
+    drawings: [],
+    positions: [
+      {
+        id: "pos_demo_1",
+        symbol: "XAUUSD",
+        side: "LONG",
+        entryPrice: 2632.5,
+        stopLoss: 2615,
+        takeProfit: 2685,
+        lotSize: 0.25,
+        status: "OPEN",
+        openedAt: new Date(Date.now() - 86400 * 1e3 * 2).toISOString(),
+        notes: "Breakout above daily order block with falling US10Y real yields"
+      },
+      {
+        id: "pos_demo_2",
+        symbol: "EURUSD",
+        side: "SHORT",
+        entryPrice: 1.062,
+        stopLoss: 1.067,
+        takeProfit: 1.051,
+        lotSize: 0.5,
+        status: "CLOSED",
+        closePrice: 1.0525,
+        openedAt: new Date(Date.now() - 86400 * 1e3 * 5).toISOString(),
+        closedAt: new Date(Date.now() - 86400 * 1e3 * 3).toISOString(),
+        notes: "DXY impulse rejection at weekly supply zone"
+      }
+    ],
+    alerts: [
+      {
+        id: "alert_demo_1",
+        type: "PRICE",
+        symbol: "XAUUSD",
+        condition: "ABOVE",
+        targetValue: 2700,
+        message: "XAUUSD crossed institutional psychological $2,700 level",
+        channels: ["web", "browser"],
+        active: true,
+        triggered: false,
+        createdAt: now
+      }
+    ],
+    notifications: [
+      {
+        id: "notif_welcome",
+        title: "Surya Baffet Terminal Ready",
+        body: "Live market adapters, Macro Radar RSS feeds, Economic Calendar (WIB), and Surya AI are connected.",
+        severity: "info",
+        createdAt: now,
+        read: false
+      }
+    ],
+    chatThreads: [
+      {
+        id: "thread_default",
+        title: "Gold & USD Macro Outlook",
+        messages: [],
+        updatedAt: now
+      }
+    ],
+    aiDailyUsage: { date: now.slice(0, 10), count: 0 },
+    notificationSettings: {
+      browserEnabled: true,
+      emailEnabled: false,
+      emailAddress: "",
+      telegramEnabled: false,
+      telegramChatId: ""
+    }
+  };
+}
+var store = {
+  users: {},
+  workspaces: {
+    guest: createDefaultWorkspace()
+  }
+};
+function loadStore() {
+  try {
+    if (!import_node_fs2.default.existsSync(DATA_DIR)) {
+      import_node_fs2.default.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (import_node_fs2.default.existsSync(STORE_PATH)) {
+      const raw = import_node_fs2.default.readFileSync(STORE_PATH, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        store = {
+          users: parsed.users || {},
+          workspaces: parsed.workspaces || { guest: createDefaultWorkspace() }
+        };
+      }
+    }
+    if (!store.workspaces.guest) {
+      store.workspaces.guest = createDefaultWorkspace();
+    }
+  } catch (err) {
+    console.error("[Store] Failed to load sbt-store.json, using fresh workspace:", err);
+  }
+}
+function saveStore() {
+  try {
+    if (!import_node_fs2.default.existsSync(DATA_DIR)) {
+      import_node_fs2.default.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    import_node_fs2.default.writeFileSync(tmpPath, JSON.stringify(store, null, 2), "utf8");
+    import_node_fs2.default.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.error("[Store] Failed to persist sbt-store.json:", err);
+  }
+}
+loadStore();
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    tier: u.tier,
+    timezone: u.timezone,
+    avatarUrl: u.avatarUrl,
+    provider: u.provider || "google",
+    createdAt: u.createdAt
+  };
+}
+function upsertGoogleUser(profile) {
+  const existing = store.users[profile.id];
+  if (existing) {
+    existing.email = profile.email;
+    if (profile.name) existing.name = profile.name;
+    if (profile.avatarUrl) existing.avatarUrl = profile.avatarUrl;
+    existing.provider = "google";
+    saveStore();
+    return sanitizeUser(existing);
+  }
+  const newUser = {
+    id: profile.id,
+    email: profile.email,
+    name: profile.name || profile.email.split("@")[0],
+    tier: "PRO",
+    timezone: "Asia/Jakarta",
+    avatarUrl: profile.avatarUrl,
+    provider: "google",
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    passwordHash: "",
+    passwordSalt: ""
+  };
+  store.users[profile.id] = newUser;
+  if (!store.workspaces[profile.id]) {
+    store.workspaces[profile.id] = createDefaultWorkspace();
+  }
+  saveStore();
+  return sanitizeUser(newUser);
+}
+function getUserById(userId) {
+  if (userId === "guest") {
+    return {
+      id: "guest",
+      email: "desk@suryabaffet.terminal",
+      name: "Surya Desk",
+      tier: "INSTITUTIONAL",
+      timezone: "Asia/Jakarta",
+      provider: "guest",
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  const u = store.users[userId];
+  return u ? sanitizeUser(u) : null;
+}
+function updateUserAccount(userId, updates) {
+  if (userId === "guest") {
+    return {
+      id: "guest",
+      email: "desk@suryabaffet.terminal",
+      name: updates.name || "Institutional Desk (Guest)",
+      tier: updates.tier || "INSTITUTIONAL",
+      timezone: updates.timezone || "Asia/Jakarta",
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  const u = store.users[userId];
+  if (!u) throw new Error("User not found.");
+  if (updates.name) u.name = updates.name.trim();
+  if (updates.tier) u.tier = updates.tier;
+  if (updates.timezone) u.timezone = updates.timezone;
+  saveStore();
+  return sanitizeUser(u);
+}
+function getWorkspace(userId) {
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = createDefaultWorkspace();
+    saveStore();
+  } else if (!store.workspaces[userId].chartAppearance) {
+    store.workspaces[userId].chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+    saveStore();
+  }
+  return store.workspaces[userId];
+}
+
+// server/app.ts
+var firebaseApiKey = "";
+try {
+  const cfgPath = import_node_path3.default.resolve(process.cwd(), "firebase-applet-config.json");
+  if (import_node_fs3.default.existsSync(cfgPath)) {
+    const cfg = JSON.parse(import_node_fs3.default.readFileSync(cfgPath, "utf8"));
+    firebaseApiKey = cfg?.apiKey || "";
+  }
+} catch {
+}
+var verifiedGoogleTokenCache = /* @__PURE__ */ new Map();
+async function verifyGoogleBearerToken(token) {
+  const cached = verifiedGoogleTokenCache.get(token);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.uid;
+  }
+  try {
+    const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (res.ok) {
+      const info = await res.json();
+      if (info?.sub && info?.email) {
+        const uid = `google_${info.sub}`;
+        upsertGoogleUser({
+          id: uid,
+          email: info.email,
+          name: info.name || info.email.split("@")[0],
+          avatarUrl: info.picture
+        });
+        verifiedGoogleTokenCache.set(token, { uid, expiresAt: Date.now() + 1e3 * 60 * 10 });
+        return uid;
+      }
+    }
+  } catch {
+  }
+  if (firebaseApiKey) {
+    try {
+      const fbRes = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseApiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: token })
+      });
+      if (fbRes.ok) {
+        const fbData = await fbRes.json();
+        const u = fbData.users?.[0];
+        if (u?.localId && u?.email) {
+          const uid = `google_${u.localId}`;
+          upsertGoogleUser({
+            id: uid,
+            email: u.email,
+            name: u.displayName || u.email.split("@")[0],
+            avatarUrl: u.photoUrl
+          });
+          verifiedGoogleTokenCache.set(token, { uid, expiresAt: Date.now() + 1e3 * 60 * 10 });
+          return uid;
+        }
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+async function resolveRequestUserId(req) {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith("Bearer ")) {
+    const token = auth.slice(7).trim();
+    if (token) {
+      const uid = await verifyGoogleBearerToken(token);
+      if (uid) return uid;
+    }
+  }
+  return "guest";
+}
+function createApiApp() {
+  const app = (0, import_express.default)();
+  app.use(import_express.default.json({ limit: "10mb" }));
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    next();
+  });
+  app.get("/api/auth/me", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      if (!user) {
+        res.status(401).json({ error: "Invalid Google session" });
+        return;
+      }
+      const workspace = getWorkspace(uid);
+      res.json({
+        user,
+        limits: getTierLimits(user.tier),
+        isGuest: uid === "guest",
+        notificationSettings: workspace.notificationSettings
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Auth lookup failed" });
+    }
+  });
+  app.patch("/api/auth/profile", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const { name, tier, timezone, notificationSettings } = req.body || {};
+      const updated = updateUserAccount(uid, { name, tier, timezone });
+      const ws = getWorkspace(uid);
+      if (notificationSettings) {
+        ws.notificationSettings = { ...ws.notificationSettings, ...notificationSettings };
+        saveStore();
+      }
+      res.json({
+        user: updated,
+        limits: getTierLimits(updated.tier),
+        notificationSettings: ws.notificationSettings
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Profile update failed" });
+    }
+  });
+  app.get("/api/market/quotes", async (req, res) => {
+    try {
+      const symbolsParam = typeof req.query.symbols === "string" ? req.query.symbols.split(",").filter(Boolean) : void 0;
+      if (req.query.refresh === "1") {
+        await refreshAllQuotes();
+      }
+      const quotes = await getQuotesForSymbols(symbolsParam);
+      res.json({ quotes, serverTime: (/* @__PURE__ */ new Date()).toISOString() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Market data error" });
+    }
+  });
+  app.get("/api/market/history", async (req, res) => {
+    try {
+      const symbol = String(req.query.symbol || "XAUUSD").toUpperCase();
+      const timeframe = String(req.query.timeframe || "1h");
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || "PRO");
+      const requestedLimit = Math.min(Number(req.query.limit || 320), limits.historicalBars);
+      const endTimeRaw = Number(req.query.endTime);
+      const endTimeSec = Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? endTimeRaw : void 0;
+      const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec);
+      res.json({ symbol, timeframe: result.effectiveTimeframe || timeframe, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "History error" });
+    }
+  });
+  app.get("/api/market/providers", (_req, res) => {
+    res.json({
+      providers: [
+        { id: "swissquote", name: "Swissquote Live BBO Spot (FX & XAU/XAG)", configured: true, status: "Active 1s Spot Feed" },
+        { id: "binance", name: "Binance Vision Spot (WS + REST)", configured: true, status: "Active for Crypto" },
+        { id: "yahoo", name: "Yahoo Finance Public Feed", configured: true, status: "Active for Indices/Stocks/Bonds" },
+        { id: "twelvedata", name: "Twelve Data Commercial Adapter", configured: Boolean(process.env.TWELVE_DATA_API_KEY), status: process.env.TWELVE_DATA_API_KEY ? "Configured" : "API Key Optional" },
+        { id: "finnhub", name: "Finnhub Commercial Adapter", configured: Boolean(process.env.FINNHUB_API_KEY), status: process.env.FINNHUB_API_KEY ? "Configured" : "API Key Optional" },
+        { id: "polygon", name: "Polygon.io Institutional Adapter", configured: Boolean(process.env.POLYGON_API_KEY), status: process.env.POLYGON_API_KEY ? "Configured" : "API Key Optional" },
+        { id: "oanda", name: "OANDA v20 FX Adapter", configured: Boolean(process.env.OANDA_API_KEY), status: process.env.OANDA_API_KEY ? "Configured" : "API Key Optional" }
+      ]
+    });
+  });
+  app.get("/api/news", async (req, res) => {
+    try {
+      const force = req.query.refresh === "1";
+      const data = await fetchMacroNews(force);
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load macro news" });
+    }
+  });
+  app.post("/api/news/translate-batch", async (_req, res) => {
+    try {
+      await fetchMacroNews(false);
+      const latest = await translateRemainingPoolItems(8);
+      res.json(latest);
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : "AI translation unavailable" });
+    }
+  });
+  app.post("/api/news/analyze", async (req, res) => {
+    try {
+      const { id } = req.body || {};
+      let item = getNewsItemById(String(id));
+      if (!item) {
+        await fetchMacroNews(false);
+        item = getNewsItemById(String(id));
+      }
+      if (!item) {
+        res.status(404).json({ error: "Berita tidak ditemukan di cache server. Silakan segarkan berita." });
+        return;
+      }
+      const analysis = await translateAndAnalyzeNews(item);
+      updateNewsItemAnalysis(item.id, analysis);
+      res.json({ item: getNewsItemById(item.id) });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : "AI impact analysis failed" });
+    }
+  });
+  app.get("/api/calendar", async (req, res) => {
+    try {
+      const force = req.query.refresh === "1";
+      const data = await fetchEconomicCalendar(force);
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load calendar" });
+    }
+  });
+  app.post("/api/calendar/interpret", async (req, res) => {
+    try {
+      const { id } = req.body || {};
+      let ev = getCalendarEventById(String(id));
+      if (!ev) {
+        await fetchEconomicCalendar(false);
+        ev = getCalendarEventById(String(id));
+      }
+      if (!ev) {
+        res.status(404).json({ error: "Acara kalender ekonomi tidak ditemukan." });
+        return;
+      }
+      const interpretation = await interpretEconomicEvent(ev);
+      updateCalendarEventInterpretation(ev.id, interpretation);
+      res.json({ event: getCalendarEventById(ev.id) });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : "AI interpretation failed" });
+    }
+  });
+  app.get("/api/ai/threads", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({ threads: ws.chatThreads, usage: ws.aiDailyUsage });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load AI threads" });
+    }
+  });
+  app.post("/api/ai/threads", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const title = String(req.body?.title || "New Market Analysis");
+      const thread = {
+        id: `thread_${Date.now()}`,
+        title,
+        messages: [],
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      ws.chatThreads.unshift(thread);
+      saveStore();
+      res.json({ thread });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to create AI thread" });
+    }
+  });
+  app.post("/api/ai/chat", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || "PRO");
+      const ws = getWorkspace(uid);
+      const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      if (ws.aiDailyUsage.date !== today) {
+        ws.aiDailyUsage = { date: today, count: 0 };
+      }
+      if (ws.aiDailyUsage.count >= limits.maxAiPerDay) {
+        res.status(403).json({
+          error: `Daily Surya AI quota (${limits.maxAiPerDay} messages) reached for ${user?.tier} tier. Upgrade in Settings to continue.`
+        });
+        return;
+      }
+      const { threadId, message, imageBase64, imageMimeType, useSearch } = req.body || {};
+      if (!message || !String(message).trim()) {
+        res.status(400).json({ error: "Message text is required." });
+        return;
+      }
+      let thread = ws.chatThreads.find((t) => t.id === threadId);
+      if (!thread) {
+        thread = {
+          id: `thread_${Date.now()}`,
+          title: String(message).slice(0, 42),
+          messages: [],
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        };
+        ws.chatThreads.unshift(thread);
+      }
+      if (thread.messages.length === 0) {
+        thread.title = String(message).slice(0, 42);
+      }
+      const userMsg = {
+        id: `msg_${Date.now()}_u`,
+        role: "user",
+        content: String(message),
+        imagePreview: imageBase64 ? `data:${imageMimeType || "image/png"};base64,${String(imageBase64).replace(/^data:[^;]+;base64,/, "")}` : void 0,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      if (Object.keys(getCachedQuotesMap()).length === 0) {
+        await getQuotesForSymbols(["XAUUSD", "DXY", "EURUSD", "BTCUSD", "US10Y"]).catch(() => {
+        });
+      }
+      const quotes = getCachedQuotesMap();
+      const newsData = getNewsSnapshot();
+      if (newsData.items.length === 0) {
+        await fetchMacroNews(false).catch(() => {
+        });
+      }
+      const calData = getCalendarSnapshot();
+      if (calData.events.length === 0) {
+        fetchEconomicCalendar(false).catch(() => {
+        });
+      }
+      const aiRes = await runSuryaAiChat({
+        message: String(message),
+        history: thread.messages.map((m) => ({ role: m.role, content: m.content })),
+        imageBase64,
+        imageMimeType,
+        quotes,
+        recentNews: getNewsSnapshot().items,
+        upcomingEvents: calData.events,
+        useSearch: Boolean(useSearch)
+      });
+      const assistantMsg = {
+        id: `msg_${Date.now()}_a`,
+        role: "assistant",
+        content: aiRes.reply,
+        modelUsed: aiRes.modelUsed,
+        sources: aiRes.sources,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      thread.messages.push(userMsg, assistantMsg);
+      thread.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      ws.aiDailyUsage.count += 1;
+      saveStore();
+      res.json({ thread, assistantMsg, usage: ws.aiDailyUsage });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : "Surya AI failed to respond" });
+    }
+  });
+  app.get("/api/workspace", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        watchlists: ws.watchlists,
+        layouts: ws.layouts,
+        chartAppearance: ws.chartAppearance,
+        drawings: ws.drawings,
+        positions: ws.positions,
+        alerts: ws.alerts,
+        notifications: ws.notifications,
+        notificationSettings: ws.notificationSettings
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Workspace load failed" });
+    }
+  });
+  app.put("/api/workspace/appearance", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const appearance = req.body?.chartAppearance;
+      if (!appearance || typeof appearance.background !== "string") {
+        res.status(400).json({ error: "Invalid chart appearance payload" });
+        return;
+      }
+      ws.chartAppearance = appearance;
+      saveStore();
+      res.json({ chartAppearance: ws.chartAppearance });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save appearance" });
+    }
+  });
+  app.put("/api/workspace/watchlists", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || "PRO");
+      const ws = getWorkspace(uid);
+      const watchlists = req.body?.watchlists;
+      if (!Array.isArray(watchlists)) {
+        res.status(400).json({ error: "Invalid watchlists array" });
+        return;
+      }
+      if (watchlists.length > limits.maxWatchlists) {
+        res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxWatchlists} watchlists.` });
+        return;
+      }
+      ws.watchlists = watchlists;
+      saveStore();
+      res.json({ watchlists: ws.watchlists });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save watchlists" });
+    }
+  });
+  app.put("/api/workspace/layouts", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || "PRO");
+      const ws = getWorkspace(uid);
+      const { layouts } = req.body || {};
+      if (!Array.isArray(layouts)) {
+        res.status(400).json({ error: "Invalid layouts array" });
+        return;
+      }
+      if (!limits.allowMultiLayout && layouts.some((l) => l.grid !== "1x1")) {
+        res.status(403).json({ error: "Multi-pane split layouts require PRO or INSTITUTIONAL tier." });
+        return;
+      }
+      ws.layouts = layouts;
+      saveStore();
+      res.json({ layouts: ws.layouts });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save layouts" });
+    }
+  });
+  app.put("/api/workspace/drawings", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const { drawings } = req.body || {};
+      if (!Array.isArray(drawings)) {
+        res.status(400).json({ error: "Invalid drawings array" });
+        return;
+      }
+      ws.drawings = drawings;
+      saveStore();
+      res.json({ drawings: ws.drawings });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save drawings" });
+    }
+  });
+  app.put("/api/workspace/positions", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const { positions } = req.body || {};
+      if (!Array.isArray(positions)) {
+        res.status(400).json({ error: "Invalid positions array" });
+        return;
+      }
+      ws.positions = positions;
+      saveStore();
+      res.json({ positions: ws.positions });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save positions" });
+    }
+  });
+  app.put("/api/workspace/alerts", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const user = getUserById(uid);
+      const limits = getTierLimits(user?.tier || "PRO");
+      const ws = getWorkspace(uid);
+      const { alerts, notifications } = req.body || {};
+      if (Array.isArray(alerts)) {
+        if (alerts.length > limits.maxAlerts) {
+          res.status(403).json({ error: `Your ${user?.tier} tier allows up to ${limits.maxAlerts} alerts.` });
+          return;
+        }
+        ws.alerts = alerts;
+      }
+      if (Array.isArray(notifications)) {
+        ws.notifications = notifications.slice(0, 100);
+      }
+      saveStore();
+      res.json({ alerts: ws.alerts, notifications: ws.notifications });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save alerts" });
+    }
+  });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found" });
+  });
+  app.use("/api", (err, _req, res, _next) => {
+    res.status(err?.status || 500).json({ error: err?.message || "Internal API error" });
+  });
+  return app;
+}
+
+// server/vercelHandler.ts
+var cachedApp = null;
+function getApp() {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
+function handler(req, res) {
+  try {
+    const app = getApp();
+    return app(req, res);
+  } catch (err) {
+    console.error("[Vercel API Handler Error]", err);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          error: err instanceof Error ? err.message : "Internal server error"
+        })
+      );
+    }
+  }
+}
+if(module.exports&&module.exports.default){var _h=module.exports.default;_h.default=_h;module.exports=_h;}

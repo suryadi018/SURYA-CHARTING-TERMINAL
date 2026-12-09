@@ -105,45 +105,49 @@ async function fetchCryptoQuotes(): Promise<void> {
       return;
     }
   } catch {
-    // Fallback to Coinbase Exchange public ticker for major USD pairs
-    for (const inst of cryptoInstruments.slice(0, 12)) {
-      try {
-        const pair = `${inst.symbol.replace('USD', '')}-USD`;
-        const stats = await fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/stats`, 4500);
-        const ticker = await fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/ticker`, 4500);
-        const price = Number(ticker.price);
-        if (!Number.isFinite(price) || price <= 0) continue;
-        const open = Number(stats.open) || price;
-        const bid = Number(ticker.bid) || price;
-        const ask = Number(ticker.ask) || price;
-        const quote: MarketQuote = {
-          symbol: inst.symbol,
-          name: inst.name,
-          assetClass: inst.assetClass,
-          price,
-          bid,
-          ask,
-          spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
-          change: Number((price - open).toFixed(inst.decimals)),
-          changePercent: open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0,
-          high24h: Number(stats.high) || price,
-          low24h: Number(stats.low) || price,
-          volume: Number(stats.volume) || 0,
-          marketOpen: true,
-          source: 'Coinbase Exchange',
-          feedStatus: 'LIVE_POLL',
-          lastUpdated: new Date().toISOString(),
-          decimals: inst.decimals,
-        };
-        quoteCache[inst.symbol] = quote;
-        broadcastQuote(quote);
-      } catch (err) {
-        if (quoteCache[inst.symbol]) {
-          quoteCache[inst.symbol].feedStatus = 'CACHED';
-          quoteCache[inst.symbol].error = err instanceof Error ? err.message : 'Feed unavailable';
+    // Parallel fallback to Coinbase Exchange public ticker for major USD pairs
+    await Promise.allSettled(
+      cryptoInstruments.slice(0, 12).map(async (inst) => {
+        try {
+          const pair = `${inst.symbol.replace('USD', '')}-USD`;
+          const [stats, ticker] = await Promise.all([
+            fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/stats`, 2800),
+            fetchJsonWithTimeout(`https://api.exchange.coinbase.com/products/${pair}/ticker`, 2800),
+          ]);
+          const price = Number(ticker.price);
+          if (!Number.isFinite(price) || price <= 0) return;
+          const open = Number(stats.open) || price;
+          const bid = Number(ticker.bid) || price;
+          const ask = Number(ticker.ask) || price;
+          const quote: MarketQuote = {
+            symbol: inst.symbol,
+            name: inst.name,
+            assetClass: inst.assetClass,
+            price,
+            bid,
+            ask,
+            spread: Number(Math.max(0, ask - bid).toFixed(inst.decimals)),
+            change: Number((price - open).toFixed(inst.decimals)),
+            changePercent: open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0,
+            high24h: Number(stats.high) || price,
+            low24h: Number(stats.low) || price,
+            volume: Number(stats.volume) || 0,
+            marketOpen: true,
+            source: 'Coinbase Exchange',
+            feedStatus: 'LIVE_POLL',
+            lastUpdated: new Date().toISOString(),
+            decimals: inst.decimals,
+          };
+          quoteCache[inst.symbol] = quote;
+          broadcastQuote(quote);
+        } catch (err) {
+          if (quoteCache[inst.symbol]) {
+            quoteCache[inst.symbol].feedStatus = 'CACHED';
+            quoteCache[inst.symbol].error = err instanceof Error ? err.message : 'Feed unavailable';
+          }
         }
-      }
-    }
+      })
+    );
   }
 }
 
@@ -325,7 +329,7 @@ async function fetchYahooQuote(symbol: string): Promise<void> {
   try {
     const data = await fetchJsonWithTimeout(
       `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=1m&range=1d`,
-      5000
+      3200
     );
     const meta = data?.chart?.result?.[0]?.meta;
     if (!meta || typeof meta.regularMarketPrice !== 'number') {
@@ -420,13 +424,16 @@ async function refreshTraditionalFast(): Promise<void> {
 }
 
 export async function refreshAllQuotes(): Promise<MarketQuote[]> {
-  await Promise.allSettled([fetchCryptoQuotes(), fetchSwissquoteQuotes()]);
   const nonCrypto = INSTRUMENTS.filter((i) => i.assetClass !== 'CRYPTO');
-  const batchSize = 8;
-  for (let i = 0; i < nonCrypto.length; i += batchSize) {
-    const slice = nonCrypto.slice(i, i + batchSize);
-    await Promise.allSettled(slice.map((inst) => fetchYahooQuote(inst.symbol)));
-  }
+  const pullAll = Promise.allSettled([
+    fetchCryptoQuotes(),
+    fetchSwissquoteQuotes(),
+    ...nonCrypto.map((inst) => fetchYahooQuote(inst.symbol)),
+  ]);
+  await Promise.race([
+    pullAll,
+    new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+  ]);
   lastQuotesUpdateMs = Date.now();
   return INSTRUMENTS.map((i) => quoteCache[i.symbol]).filter(Boolean);
 }
