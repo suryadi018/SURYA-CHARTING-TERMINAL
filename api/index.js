@@ -994,8 +994,21 @@ function mergeAndSortRealtimeNews(items, limit = 60) {
 
 // server/ai.ts
 var import_genai = require("@google/genai");
+
+// src/lib/safeJson.ts
+function sanitizeApiKeyValue(raw) {
+  if (!raw) return "";
+  const cleaned = raw.replace(/[\r\n\t]+/g, " ").replace(/^["'`]+|["'`]+$/g, "").trim();
+  if (!cleaned) return "";
+  const tokens = cleaned.split(/[\s,;]+/).map((t) => t.replace(/^["'`]+|["'`]+$/g, "").replace(/[^\x21-\x7E]/g, "")).filter(Boolean);
+  if (tokens.length === 0) return "";
+  const preferred = tokens.find((t) => /^(AIza|AQ\.)/.test(t));
+  return preferred || tokens[0];
+}
+
+// server/ai.ts
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = sanitizeApiKeyValue(process.env.GEMINI_API_KEY);
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
     throw new Error("GEMINI_API_KEY is not configured on the server.");
   }

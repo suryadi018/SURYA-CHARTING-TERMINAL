@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { safeParseJson } from './safeJson.ts';
+import { safeParseJson, sanitizeApiKeyValue } from './safeJson.ts';
 
 test('safeParseJson parses valid JSON payloads cleanly', async () => {
   const res = new Response(JSON.stringify({ ok: true, price: 3750.5 }), {
@@ -29,3 +29,11 @@ test('safeParseJson throws HTTP status error on empty non-OK response', async ()
   const res = new Response('', { status: 504 });
   await assert.rejects(() => safeParseJson(res), /504/);
 });
+
+test('sanitizeApiKeyValue extracts single valid key when duplicated with spaces, newlines, or quotes', () => {
+  const dup = '  "AQ.Ab8RN6ExampleKey123\nAQ.Ab8RN6ExampleKey123 AQ.Ab8RN6ExampleKey123"  ';
+  assert.equal(sanitizeApiKeyValue(dup), 'AQ.Ab8RN6ExampleKey123');
+  assert.equal(sanitizeApiKeyValue('AIzaSyExampleKey456'), 'AIzaSyExampleKey456');
+  assert.equal(sanitizeApiKeyValue('   '), '');
+});
+

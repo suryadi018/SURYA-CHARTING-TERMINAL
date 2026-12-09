@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { sanitizeApiKeyValue } from '../src/lib/safeJson';
 import type {
   CalendarInterpretation,
   EconomicEvent,
@@ -8,7 +9,7 @@ import type {
 } from '../src/types/terminal';
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = sanitizeApiKeyValue(process.env.GEMINI_API_KEY);
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
