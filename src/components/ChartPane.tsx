@@ -69,6 +69,8 @@ import {
 } from '../lib/chartUtils';
 import {
   DEFAULT_TRADINGVIEW_FIB_SLOTS,
+  computeCrossTimeframeViewportRange,
+  findNearestBar,
   getDefaultColorForTool,
   getRequiredPointsForTool,
   getToolDisplayName,
@@ -82,6 +84,7 @@ import {
   supportsPressDragDraw,
   unixTimeToLogical,
   type ScreenPoint,
+  type TimeframeViewportSnapshot,
 } from '../lib/drawingUtils';
 import { getInstrument } from '../lib/instruments';
 import { safeParseJson } from '../lib/safeJson';
@@ -261,6 +264,8 @@ export function ChartPane({
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
   const compareSeriesRef = useRef<ISeriesApi<any> | null>(null);
   const oscChartRef = useRef<IChartApi | null>(null);
+  const oscOffsetRef = useRef<number>(0);
+  const isSyncingScaleRef = useRef(false);
   const pointerDownPxRef = useRef<{ x: number; y: number } | null>(null);
   const hasMovedRef = useRef(false);
   const drawPressRef = useRef<{
@@ -272,6 +277,9 @@ export function ChartPane({
   const canvasDownPxRef = useRef<{ x: number; y: number } | null>(null);
   const barsRef = useRef<OHLCVBar[]>([]);
   barsRef.current = bars;
+  const lastTimeframeViewRef = useRef<TimeframeViewportSnapshot | null>(null);
+  const currentTimeframeRef = useRef<Timeframe>(pane.timeframe);
+  currentTimeframeRef.current = pane.timeframe;
 
   const activeBars = useMemo(() => {
     if (replayLimit && replayLimit > 0 && replayLimit < bars.length) {
@@ -735,7 +743,51 @@ export function ChartPane({
       setHoveredBar(match || null);
     });
 
-    const syncOverlays = () => {
+    let isMounted = true;
+    let rafId1 = 0;
+    let rafId2 = 0;
+
+    const recordViewportSnapshot = () => {
+      if (!isMounted || !chartRef.current) return;
+      const vr = chart.timeScale().getVisibleLogicalRange();
+      const curBars = activeBarsRef.current;
+      if (vr && curBars.length > 0) {
+        const tfSec = timeframeToSeconds(currentTimeframeRef.current);
+        lastTimeframeViewRef.current = {
+          symbol: pane.symbol,
+          fromTime: logicalToUnixTime(Number(vr.from), curBars, tfSec),
+          toTime: logicalToUnixTime(Number(vr.to), curBars, tfSec),
+          atLiveEdge: Number(vr.to) >= curBars.length - 2.5,
+        };
+      }
+    };
+
+    const syncOverlays = (persistView = false) => {
+      if (!isMounted) return;
+      if (persistView) recordViewportSnapshot();
+      const vr = chart.timeScale().getVisibleLogicalRange();
+      if (vr && oscChartRef.current && !isSyncingScaleRef.current) {
+        const targetFrom = Number(vr.from) - oscOffsetRef.current;
+        const targetTo = Number(vr.to) - oscOffsetRef.current;
+        const curOsc = oscChartRef.current.timeScale().getVisibleLogicalRange();
+        const needsSync =
+          !curOsc ||
+          Math.abs(Number(curOsc.from) - targetFrom) > 0.05 ||
+          Math.abs(Number(curOsc.to) - targetTo) > 0.05;
+        if (needsSync) {
+          isSyncingScaleRef.current = true;
+          try {
+            oscChartRef.current.timeScale().setVisibleLogicalRange({
+              from: targetFrom as Logical,
+              to: targetTo as Logical,
+            });
+          } catch {
+            // Ignore sync before oscillator series is ready
+          } finally {
+            isSyncingScaleRef.current = false;
+          }
+        }
+      }
       setRenderTick((t) => t + 1);
       const latest = activeBarsRef.current[activeBarsRef.current.length - 1];
       if (latest && mainSeriesRef.current) {
@@ -744,24 +796,48 @@ export function ChartPane({
       }
     };
 
-    chart.timeScale().subscribeVisibleLogicalRangeChange(syncOverlays);
+    // Preserve visible TradingView date/price window when switching timeframes
+    const initialRange = computeCrossTimeframeViewportRange(
+      initialChartBars,
+      timeframeToSeconds(pane.timeframe),
+      lastTimeframeViewRef.current,
+      pane.symbol
+    );
+    chart.timeScale().setVisibleLogicalRange({
+      from: initialRange.from as Logical,
+      to: initialRange.to as Logical,
+    });
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => syncOverlays(true));
+    if (typeof chart.timeScale().subscribeSizeChange === 'function') {
+      chart.timeScale().subscribeSizeChange(() => syncOverlays(false));
+    }
 
     const handleResize = () => {
       if (mainContainerRef.current && mainContainerRef.current.clientWidth > 0) {
         const w = mainContainerRef.current.clientWidth;
         chart.applyOptions({ width: w });
         setCanvasDims({ width: w, height: mainHeight });
-        syncOverlays();
+        syncOverlays(false);
       }
     };
     setCanvasDims({ width: container.clientWidth || 900, height: mainHeight });
     const ro = new ResizeObserver(handleResize);
     if (mainContainerRef.current) ro.observe(mainContainerRef.current);
     window.addEventListener('resize', handleResize);
-    chart.timeScale().fitContent();
-    setTimeout(syncOverlays, 40);
+
+    syncOverlays(false);
+    rafId1 = requestAnimationFrame(() => {
+      syncOverlays(false);
+      rafId2 = requestAnimationFrame(() => syncOverlays(true));
+    });
+    const settleTimer = window.setTimeout(() => syncOverlays(true), 70);
 
     return () => {
+      isMounted = false;
+      cancelAnimationFrame(rafId1);
+      cancelAnimationFrame(rafId2);
+      window.clearTimeout(settleTimer);
       ro.disconnect();
       window.removeEventListener('resize', handleResize);
       chart.remove();
@@ -890,6 +966,7 @@ export function ChartPane({
       mode,
       autoScale,
     });
+    setRenderTick((t) => t + 1);
   }, [scaleMode, autoScale]);
 
   // 4. Smooth In-Place Live WebSocket Bar Ticking (updates last candle or rolls over timeframe bucket!)
@@ -947,6 +1024,7 @@ export function ChartPane({
         }
         const y = mainSeriesRef.current.priceToCoordinate(updatedBar.close);
         setLivePriceY(y !== null ? y : null);
+        setRenderTick((t) => t + 1);
       } catch {
         // Ignore out-of-order edge timestamps during bucket switch
       }
@@ -1002,9 +1080,11 @@ export function ChartPane({
     const src = primary.source || 'close';
     const lw = (primary.lineWidth || 2) as 1 | 2 | 3 | 4;
     const ls = toLwLineStyle(primary.lineStyle);
+    let firstOscTime = Infinity;
 
     const addOscLine = (pts: { time: number; value: number }[], color: string) => {
       if (pts.length === 0) return;
+      if (pts[0].time < firstOscTime) firstOscTime = pts[0].time;
       const s = chart.addLineSeries({ color, lineWidth: lw, lineStyle: ls });
       s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
       return s;
@@ -1075,6 +1155,9 @@ export function ChartPane({
         addOscLine(calcCMF(sourceBars, primary.params.period || 20), primary.color);
         break;
       case 'VOLUME': {
+        if (sourceBars.length > 0 && sourceBars[0].time < firstOscTime) {
+          firstOscTime = sourceBars[0].time;
+        }
         const hist = chart.addHistogramSeries({});
         hist.setData(
           sourceBars.map((b) => ({
@@ -1087,6 +1170,53 @@ export function ChartPane({
       }
     }
 
+    if (Number.isFinite(firstOscTime)) {
+      const idx = sourceBars.findIndex((b) => b.time >= firstOscTime);
+      oscOffsetRef.current = idx >= 0 ? idx : 0;
+    } else {
+      oscOffsetRef.current = 0;
+    }
+
+    const syncOscFromMain = () => {
+      const mainVr = chartRef.current?.timeScale().getVisibleLogicalRange();
+      if (!mainVr) {
+        chart.timeScale().fitContent();
+        return;
+      }
+      isSyncingScaleRef.current = true;
+      try {
+        chart.timeScale().setVisibleLogicalRange({
+          from: (Number(mainVr.from) - oscOffsetRef.current) as Logical,
+          to: (Number(mainVr.to) - oscOffsetRef.current) as Logical,
+        });
+      } finally {
+        isSyncingScaleRef.current = false;
+      }
+    };
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange((oscVr) => {
+      if (!oscVr || isSyncingScaleRef.current || !chartRef.current) return;
+      const targetMainFrom = Number(oscVr.from) + oscOffsetRef.current;
+      const targetMainTo = Number(oscVr.to) + oscOffsetRef.current;
+      const curMain = chartRef.current.timeScale().getVisibleLogicalRange();
+      if (
+        curMain &&
+        Math.abs(Number(curMain.from) - targetMainFrom) <= 0.05 &&
+        Math.abs(Number(curMain.to) - targetMainTo) <= 0.05
+      ) {
+        return;
+      }
+      isSyncingScaleRef.current = true;
+      try {
+        chartRef.current.timeScale().setVisibleLogicalRange({
+          from: targetMainFrom as Logical,
+          to: targetMainTo as Logical,
+        });
+      } finally {
+        isSyncingScaleRef.current = false;
+      }
+    });
+
     const handleResize = () => {
       if (oscContainerRef.current && oscContainerRef.current.clientWidth > 0) {
         chart.applyOptions({ width: oscContainerRef.current.clientWidth });
@@ -1095,13 +1225,14 @@ export function ChartPane({
     const ro = new ResizeObserver(handleResize);
     ro.observe(container);
     window.addEventListener('resize', handleResize);
-    chart.timeScale().fitContent();
+    syncOscFromMain();
 
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', handleResize);
       chart.remove();
       oscChartRef.current = null;
+      oscOffsetRef.current = 0;
     };
   }, [initialChartBars, oscillatorIndicators, chartAppearance, isExpanded]);
 
@@ -1132,17 +1263,19 @@ export function ChartPane({
 
     const tfSec = timeframeToSeconds(pane.timeframe);
     const barSlice = activeBarsRef.current;
-    const timeRaw = chart.timeScale().coordinateToTime(x);
+    const ts = chart.timeScale();
+    const plotWidth = Math.max(1, ts.width() || rect.width - 68);
+    const timeRaw = ts.coordinateToTime(x);
     let tNum: number;
 
     if (timeRaw !== null && Number.isFinite(Number(timeRaw))) {
       tNum = Number(timeRaw);
     } else {
-      let logical = chart.timeScale().coordinateToLogical(x) as number | null;
+      let logical = ts.coordinateToLogical(x) as number | null;
       if (logical === null || !Number.isFinite(logical)) {
-        const vr = chart.timeScale().getVisibleLogicalRange();
-        if (vr && rect.width > 0) {
-          logical = vr.from + (x / rect.width) * (vr.to - vr.from);
+        const vr = ts.getVisibleLogicalRange();
+        if (vr && plotWidth > 0) {
+          logical = vr.from + (Math.min(x, plotWidth) / plotWidth) * (vr.to - vr.from);
         } else {
           logical = barSlice.length > 0 ? barSlice.length - 1 : 0;
         }
@@ -1158,7 +1291,7 @@ export function ChartPane({
       : magnetMode;
 
     if (effectiveMagnet !== 'off') {
-      const nearestBar = barSlice.find((b) => b.time === tNum) || null;
+      const nearestBar = findNearestBar(barSlice, tNum, tfSec * 1.2);
       priceNum = resolveMagnetSnap(priceNum, nearestBar, effectiveMagnet, y, (p) => {
         const c = series.priceToCoordinate(p);
         return c !== null ? Number(c) : null;
@@ -1266,6 +1399,8 @@ export function ChartPane({
             i === dragState.handleIndex ? pt : op
           );
         } else {
+          const tfSec = timeframeToSeconds(pane.timeframe);
+          const barSlice = activeBarsRef.current;
           let dt = pt.time - dragState.startMousePt.time;
           let dp = pt.price - dragState.startMousePt.price;
           if (e.shiftKey) {
@@ -1279,10 +1414,24 @@ export function ChartPane({
               }
             }
           }
-          nextPoints = dragState.originalPoints.map((op) => ({
-            time: Math.round(op.time + dt),
-            price: Number((op.price + dp).toFixed(inst.decimals)),
-          }));
+          if (dt !== 0 && barSlice.length > 0) {
+            const dLogical =
+              unixTimeToLogical(pt.time, barSlice, tfSec) -
+              unixTimeToLogical(dragState.startMousePt.time, barSlice, tfSec);
+            nextPoints = dragState.originalPoints.map((op) => ({
+              time: logicalToUnixTime(
+                unixTimeToLogical(op.time, barSlice, tfSec) + dLogical,
+                barSlice,
+                tfSec
+              ),
+              price: Number((op.price + dp).toFixed(inst.decimals)),
+            }));
+          } else {
+            nextPoints = dragState.originalPoints.map((op) => ({
+              time: Math.round(op.time + dt),
+              price: Number((op.price + dp).toFixed(inst.decimals)),
+            }));
+          }
         }
         saveDrawings(
           drawings.map((d) =>
@@ -1473,11 +1622,16 @@ export function ChartPane({
     // Long / Short Position single-click spawn with smart TP/SL proportions
     if (activeTool === 'long_position' || activeTool === 'short_position') {
       const span = Math.max(pt.price * 0.008, inst.pipSize * 40);
-      const timeStep = timeframeToSeconds(pane.timeframe) * 10;
+      const tfSec = timeframeToSeconds(pane.timeframe);
+      const endTime = logicalToUnixTime(
+        unixTimeToLogical(pt.time, activeBarsRef.current, tfSec) + 14,
+        activeBarsRef.current,
+        tfSec
+      );
       const points =
         activeTool === 'long_position'
-          ? [pt, { time: pt.time + timeStep, price: Number((pt.price + span * 1.5).toFixed(inst.decimals)) }, { time: pt.time + timeStep, price: Number((pt.price - span * 0.75).toFixed(inst.decimals)) }]
-          : [pt, { time: pt.time + timeStep, price: Number((pt.price - span * 1.5).toFixed(inst.decimals)) }, { time: pt.time + timeStep, price: Number((pt.price + span * 0.75).toFixed(inst.decimals)) }];
+          ? [pt, { time: endTime, price: Number((pt.price + span * 1.5).toFixed(inst.decimals)) }, { time: endTime, price: Number((pt.price - span * 0.75).toFixed(inst.decimals)) }]
+          : [pt, { time: endTime, price: Number((pt.price - span * 1.5).toFixed(inst.decimals)) }, { time: endTime, price: Number((pt.price + span * 0.75).toFixed(inst.decimals)) }];
       commitNewDrawing(activeTool, points);
       return;
     }
@@ -1645,17 +1799,25 @@ export function ChartPane({
     [symbolDrawings, selectedDrawingId]
   );
 
+  const projectPrice = (price: number): number | null => {
+    const series = mainSeriesRef.current;
+    if (!series) return null;
+    const y = series.priceToCoordinate(price);
+    return y !== null && Number.isFinite(Number(y)) ? Number(y) : null;
+  };
+
   const projectPoint = (pt: DrawingPoint) => {
     const chart = chartRef.current;
     const series = mainSeriesRef.current;
     if (!chart || !series) return null;
 
     const y = series.priceToCoordinate(pt.price);
-    if (y === null) return null;
+    if (y === null || !Number.isFinite(Number(y))) return null;
 
     const ts = chart.timeScale();
     const rawX = ts.timeToCoordinate(pt.time as Time);
-    let xCoord: number | null = rawX !== null ? Number(rawX) : null;
+    let xCoord: number | null =
+      rawX !== null && Number.isFinite(Number(rawX)) ? Number(rawX) : null;
     if (xCoord === null) {
       const tfSec = timeframeToSeconds(pane.timeframe);
       const logical = unixTimeToLogical(pt.time, activeBarsRef.current, tfSec);
@@ -1664,12 +1826,13 @@ export function ChartPane({
         xCoord = Number(coord);
       } else {
         const vr = ts.getVisibleLogicalRange();
+        const plotWidth = Math.max(1, ts.width() || canvasDims.width - 68);
         if (vr && vr.to > vr.from) {
-          xCoord = ((logical - vr.from) / (vr.to - vr.from)) * canvasDims.width;
+          xCoord = ((logical - vr.from) / (vr.to - vr.from)) * plotWidth;
         }
       }
     }
-    if (xCoord === null) return null;
+    if (xCoord === null || !Number.isFinite(xCoord)) return null;
     return { x: xCoord, y: Number(y) };
   };
 
@@ -1679,6 +1842,7 @@ export function ChartPane({
     if (!chart || all.length === 0) return;
     if (daysBack === 'ALL') {
       chart.timeScale().fitContent();
+      setRenderTick((t) => t + 1);
       return;
     }
     const lastTs = all[all.length - 1].time;
@@ -1694,6 +1858,7 @@ export function ChartPane({
       from: Math.max(0, startIdx),
       to: all.length + 5,
     });
+    setRenderTick((t) => t + 1);
   };
 
   const latestBar = hoveredBar || activeBars[activeBars.length - 1];
@@ -2325,6 +2490,7 @@ export function ChartPane({
                 canvasHeight={canvasDims.height}
                 chartAppearance={chartAppearance}
                 projectPoint={projectPoint}
+                projectPrice={projectPrice}
                 onBodyMouseDown={() => {}}
                 onHandleMouseDown={() => {}}
                 onDoubleClick={() => {}}
@@ -2359,6 +2525,7 @@ export function ChartPane({
                   canvasHeight={canvasDims.height}
                   chartAppearance={chartAppearance}
                   projectPoint={projectPoint}
+                  projectPrice={projectPrice}
                   onBodyMouseDown={handleDrawingBodyMouseDown}
                   onBodyClick={handleDrawingBodyClick}
                   onHandleMouseDown={handleDrawingHandleMouseDown}

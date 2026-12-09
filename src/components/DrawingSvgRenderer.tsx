@@ -4,6 +4,7 @@ import {
   computeExtendedLineEndpoints,
   computePositionMetrics,
   computeRangeStats,
+  getCircleRadiusPx,
 } from '../lib/drawingUtils';
 import type {
   ChartAppearance,
@@ -24,6 +25,7 @@ interface DrawingSvgRendererProps {
   canvasHeight: number;
   chartAppearance: ChartAppearance;
   projectPoint: (pt: DrawingPoint) => { x: number; y: number } | null;
+  projectPrice?: (price: number) => number | null;
   onBodyMouseDown: (drawing: DrawingObject, e: React.MouseEvent) => void;
   onBodyClick?: (drawing: DrawingObject, e: React.MouseEvent) => void;
   onHandleMouseDown: (drawing: DrawingObject, handleIndex: number, e: React.MouseEvent) => void;
@@ -55,6 +57,7 @@ export function DrawingSvgRenderer({
   canvasWidth,
   canvasHeight,
   projectPoint,
+  projectPrice,
   onBodyMouseDown,
   onBodyClick,
   onHandleMouseDown,
@@ -301,12 +304,12 @@ export function DrawingSvgRenderer({
     const sl = pts[2];
     if (!tp || !sl) return null;
     const isLong = drawing.type === 'long_position';
-    const boxW = Math.max(196, Math.abs(tp.x - p0.x));
-    const leftX = p0.x;
+    const boxW = Math.max(24, Math.abs(tp.x - p0.x));
+    const leftX = Math.min(p0.x, tp.x);
     const tpTop = Math.min(p0.y, tp.y);
-    const tpH = Math.max(10, Math.abs(tp.y - p0.y));
+    const tpH = Math.max(6, Math.abs(tp.y - p0.y));
     const slTop = Math.min(p0.y, sl.y);
-    const slH = Math.max(10, Math.abs(sl.y - p0.y));
+    const slH = Math.max(6, Math.abs(sl.y - p0.y));
 
     const metrics = computePositionMetrics(
       drawing.type,
@@ -497,9 +500,9 @@ export function DrawingSvgRenderer({
   // Fibonacci Retracement & Fib Extension (24 customizable TradingView slots, Extend, Use one color, Background opacity!)
   if (drawing.type === 'fibonacci' || drawing.type === 'fib_extension') {
     const baseLeft = Math.min(p0.x, p1.x);
-    const baseRight = Math.max(p0.x, p1.x, baseLeft + 140);
+    const baseRight = Math.max(p0.x, p1.x);
     const left = drawing.extendLeft ? 0 : baseLeft;
-    const right = drawing.extendRight ? canvasWidth : baseRight;
+    const right = drawing.extendRight ? canvasWidth : Math.max(baseLeft + 24, baseRight);
 
     const price0 = drawing.points[0].price;
     const price1 = drawing.points[1].price;
@@ -528,12 +531,21 @@ export function DrawingSvgRenderer({
     const bgAlpha = drawing.fibBgOpacity ?? 0.12;
     const oneColor = drawing.fibOneColor || null;
 
-    const computeY = (ratio: number) =>
-      drawing.type === 'fib_extension' ? baseY + diffY * ratio : p1.y - diffY * ratio;
+    const computeLevelPrice = (ratio: number) =>
+      drawing.type === 'fib_extension' ? basePrice + diffP * ratio : price1 - diffP * ratio;
+
+    const computeY = (ratio: number) => {
+      if (projectPrice) {
+        const mapped = projectPrice(computeLevelPrice(ratio));
+        if (mapped !== null && Number.isFinite(mapped)) return mapped;
+      }
+      return drawing.type === 'fib_extension' ? baseY + diffY * ratio : p1.y - diffY * ratio;
+    };
 
     const allY = activeLevels.map((l) => computeY(l.ratio));
     const minY = Math.min(p0.y, p1.y, ...(allY.length ? allY : [p0.y]));
     const maxY = Math.max(p0.y, p1.y, ...(allY.length ? allY : [p1.y]));
+    const stickLabelInside = Boolean(drawing.extendLeft || left < 88);
 
     return (
       <g {...wrapEvents} className="cursor-pointer">
@@ -561,10 +573,7 @@ export function DrawingSvgRenderer({
 
         {activeLevels.map((lvl, idx) => {
           const y = computeY(lvl.ratio);
-          const levelPrice =
-            drawing.type === 'fib_extension'
-              ? basePrice + diffP * lvl.ratio
-              : price1 - diffP * lvl.ratio;
+          const levelPrice = computeLevelPrice(lvl.ratio);
           const nextLvl = activeLevels[idx + 1];
           const nextY = nextLvl ? computeY(nextLvl.ratio) : y;
           const lvlColor = oneColor || lvl.color;
@@ -592,9 +601,9 @@ export function DrawingSvgRenderer({
               />
               {drawing.showPriceLabels !== false && (
                 <text
-                  x={drawing.extendLeft ? 8 : Math.max(6, left - 6)}
-                  y={drawing.extendLeft ? y - 4 : y + 3}
-                  textAnchor={drawing.extendLeft ? 'start' : 'end'}
+                  x={stickLabelInside ? Math.max(8, left + 4) : left - 6}
+                  y={stickLabelInside ? y - 4 : y + 3}
+                  textAnchor={stickLabelInside ? 'start' : 'end'}
                   fill={lvlColor}
                   fontSize="10"
                   fontWeight="600"
@@ -639,8 +648,8 @@ export function DrawingSvgRenderer({
   if (drawing.type === 'rectangle') {
     const x = Math.min(p0.x, p1.x);
     const y = Math.min(p0.y, p1.y);
-    const w = Math.max(8, Math.abs(p1.x - p0.x));
-    const h = Math.max(8, Math.abs(p1.y - p0.y));
+    const w = Math.max(4, Math.abs(p1.x - p0.x));
+    const h = Math.max(4, Math.abs(p1.y - p0.y));
     return (
       <g {...wrapEvents} className="cursor-move">
         <rect
@@ -662,8 +671,8 @@ export function DrawingSvgRenderer({
 
   // Circle & Ellipse
   if (drawing.type === 'circle' || drawing.type === 'ellipse') {
-    const rx = Math.max(10, Math.abs(p1.x - p0.x));
-    const ry = drawing.type === 'circle' ? rx : Math.max(10, Math.abs(p1.y - p0.y));
+    const rx = drawing.type === 'circle' ? getCircleRadiusPx(p0, p1) : Math.max(6, Math.abs(p1.x - p0.x));
+    const ry = drawing.type === 'circle' ? rx : Math.max(6, Math.abs(p1.y - p0.y));
     return (
       <g {...wrapEvents} className="cursor-move">
         <ellipse

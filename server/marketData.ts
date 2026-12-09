@@ -1,12 +1,13 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import type { Server as HttpServer } from 'node:http';
 import { INSTRUMENTS, getInstrument } from '../src/lib/instruments';
-import { rebaseBarsToSpotPrice, timeframeToSeconds } from '../src/lib/chartUtils';
+import { getBarBucketTime, timeframeToSeconds } from '../src/lib/chartUtils';
 import type { FeedStatus, MarketQuote, OHLCVBar, Timeframe } from '../src/types/terminal';
 import { fetchMacroNews, getNewsSnapshot, setOnNewsTranslatedCallback } from './newsAndCalendar';
 
 const quoteCache: Record<string, MarketQuote> = {};
 const dailyStatsCache: Record<string, { prevClose: number; high24h: number; low24h: number; volume: number; marketOpen: boolean }> = {};
+const futuresBasisCache: Record<string, { basis: number; updatedAt: number }> = {};
 const historyCache: Record<string, { bars: OHLCVBar[]; source: string; feedStatus: FeedStatus; fetchedAt: number; cutoffIndex?: number; effectiveTimeframe?: Timeframe }> = {};
 
 let wss: WebSocketServer | null = null;
@@ -517,22 +518,22 @@ function mapTimeframeToYahoo(tf: Timeframe): { interval: string; range: string }
       return { interval: '1m', range: '5d' };
     case '3m':
     case '5m':
-      return { interval: '5m', range: '1mo' };
+      return { interval: '5m', range: '60d' };
     case '15m':
-      return { interval: '15m', range: '1mo' };
+      return { interval: '15m', range: '60d' };
     case '30m':
     case '45m':
-      return { interval: '30m', range: '1mo' };
+      return { interval: '30m', range: '60d' };
     case '1h':
     case '2h':
     case '4h':
       return { interval: '1h', range: '6mo' };
     case '1D':
-      return { interval: '1d', range: '2y' };
+      return { interval: '1d', range: '5y' };
     case '1W':
-      return { interval: '1wk', range: '5y' };
+      return { interval: '1wk', range: '10y' };
     case '1M':
-      return { interval: '1mo', range: '10y' };
+      return { interval: '1mo', range: 'max' };
   }
 }
 
@@ -550,12 +551,18 @@ function resolveHistoricalYahooTimeframe(tf: Timeframe, targetEndSec: number): T
   return tf;
 }
 
-function aggregateBars(bars: OHLCVBar[], groupCount: number): OHLCVBar[] {
-  if (groupCount <= 1) return bars;
+function aggregateBars(bars: OHLCVBar[], tf: Timeframe): OHLCVBar[] {
+  const bucketSec = timeframeToSeconds(tf);
+  if (bucketSec <= 3600 || bars.length === 0) return bars;
+  const groups = new Map<number, OHLCVBar[]>();
+  for (const b of bars) {
+    const key = Math.floor(b.time / bucketSec) * bucketSec;
+    const list = groups.get(key);
+    if (list) list.push(b);
+    else groups.set(key, [b]);
+  }
   const out: OHLCVBar[] = [];
-  for (let i = 0; i < bars.length; i += groupCount) {
-    const chunk = bars.slice(i, i + groupCount);
-    if (chunk.length === 0) continue;
+  for (const chunk of groups.values()) {
     out.push({
       time: chunk[0].time,
       open: chunk[0].open,
@@ -571,7 +578,7 @@ function aggregateBars(bars: OHLCVBar[], groupCount: number): OHLCVBar[] {
 export async function fetchChartHistory(
   symbol: string,
   timeframe: Timeframe,
-  limit = 350,
+  limit = 1000,
   endTimeSec?: number
 ): Promise<{
   bars: OHLCVBar[];
@@ -663,7 +670,7 @@ export async function fetchChartHistory(
         }
       } else {
         const raw = await fetchJsonWithTimeout(
-          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 500)}`,
+          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 1000)}`,
           8000
         );
         if (Array.isArray(raw) && raw.length > 0) {
@@ -729,8 +736,31 @@ export async function fetchChartHistory(
       });
     }
 
-    if (effectiveTf === '2h') bars = aggregateBars(bars, 2);
-    if (effectiveTf === '4h') bars = aggregateBars(bars, 4);
+    if (effectiveTf === '2h' || effectiveTf === '4h') {
+      bars = aggregateBars(bars, effectiveTf);
+    }
+
+    // Align trailing partial Yahoo bar (e.g. 15:09:50 on 30m) onto its canonical timeframe open bucket
+    const tfSecForNorm = timeframeToSeconds(effectiveTf);
+    if (tfSecForNorm <= 14400 && bars.length > 0) {
+      const normalized: OHLCVBar[] = [];
+      for (const b of bars) {
+        const bucketTime =
+          effectiveTf === '2h' || effectiveTf === '4h'
+            ? b.time
+            : getBarBucketTime(b.time, effectiveTf);
+        const prev = normalized[normalized.length - 1];
+        if (prev && prev.time === bucketTime) {
+          prev.high = Math.max(prev.high, b.high);
+          prev.low = Math.min(prev.low, b.low);
+          prev.close = b.close;
+          prev.volume += b.volume;
+        } else if (!prev || bucketTime > prev.time) {
+          normalized.push({ ...b, time: bucketTime });
+        }
+      }
+      bars = normalized;
+    }
 
     const deduped: OHLCVBar[] = [];
     let lastT = 0;
@@ -747,19 +777,38 @@ export async function fetchChartHistory(
 
     // Only align onto live Swissquote spot for TODAY'S live chart — NEVER corrupt past historical years!
     const isRecentLive = !hasReplayTarget || Date.now() / 1000 - endTimeSec < 86400 * 2;
-    if (inst.swissquoteSymbol && isRecentLive) {
-      if (!quoteCache[symbol] || quoteCache[symbol].source !== 'Swissquote Spot') {
+    if (inst.swissquoteSymbol && isRecentLive && sliced.length > 0) {
+      if (!quoteCache[symbol] || quoteCache[symbol].source !== 'Swissquote Spot' || Date.now() - Date.parse(quoteCache[symbol].lastUpdated || '') > 3000) {
         await fetchSwissquoteQuotes();
       }
       const spot = quoteCache[symbol];
       if (spot?.source === 'Swissquote Spot' && spot.price > 0) {
-        sliced = rebaseBarsToSpotPrice(sliced, spot.price).map((b) => ({
-          ...b,
-          open: Number(b.open.toFixed(inst.decimals)),
-          high: Number(b.high.toFixed(inst.decimals)),
-          low: Number(b.low.toFixed(inst.decimals)),
-          close: Number(b.close.toFixed(inst.decimals)),
-        }));
+        const metaFutures = Number(result?.meta?.regularMarketPrice);
+        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : sliced[sliced.length - 1].close;
+        const measuredBasis = spot.price - refFutures;
+        const cachedBasis = futuresBasisCache[symbol];
+        if (
+          !cachedBasis ||
+          Date.now() - cachedBasis.updatedAt > 1800000 ||
+          Math.abs(measuredBasis - cachedBasis.basis) > Math.max(spot.price * 0.005, 5)
+        ) {
+          futuresBasisCache[symbol] = { basis: measuredBasis, updatedAt: Date.now() };
+        }
+        const stableBasis = futuresBasisCache[symbol].basis;
+        sliced = sliced.map((b, idx) => {
+          const isLast = idx === sliced.length - 1 && !hasReplayTarget;
+          const o = b.open + stableBasis;
+          const c = isLast ? spot.price : b.close + stableBasis;
+          const h = Math.max(b.high + stableBasis, o, c);
+          const l = Math.min(b.low + stableBasis, o, c);
+          return {
+            ...b,
+            open: Number(o.toFixed(inst.decimals)),
+            high: Number(h.toFixed(inst.decimals)),
+            low: Number(l.toFixed(inst.decimals)),
+            close: Number(c.toFixed(inst.decimals)),
+          };
+        });
         sourceLabel = 'Swissquote Spot';
         feedStatus = 'LIVE_WS';
       }

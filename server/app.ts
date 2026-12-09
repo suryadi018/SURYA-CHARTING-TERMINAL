@@ -196,7 +196,7 @@ export function createApiApp(): express.Express {
       const uid = await resolveRequestUserId(req);
       const user = getUserById(uid);
       const limits = getTierLimits(user?.tier || 'PRO');
-      const requestedLimit = Math.min(Number(req.query.limit || 320), limits.historicalBars);
+      const requestedLimit = Math.min(Number(req.query.limit || 1000), Math.max(1000, limits.historicalBars));
       const endTimeRaw = Number(req.query.endTime);
       const endTimeSec = Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? endTimeRaw : undefined;
 

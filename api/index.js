@@ -769,19 +769,9 @@ function timeframeToSeconds(tf) {
       return 2592e3;
   }
 }
-function rebaseBarsToSpotPrice(bars, liveSpotPrice) {
-  if (!liveSpotPrice || bars.length === 0) return bars;
-  const lastClose = bars[bars.length - 1].close;
-  if (!lastClose || !Number.isFinite(lastClose)) return bars;
-  const delta = liveSpotPrice - lastClose;
-  if (Math.abs(delta) < 1e-6) return bars;
-  return bars.map((b) => ({
-    ...b,
-    open: b.open + delta,
-    high: b.high + delta,
-    low: b.low + delta,
-    close: b.close + delta
-  }));
+function getBarBucketTime(unixSec, tf) {
+  const step = timeframeToSeconds(tf);
+  return Math.floor(unixSec / step) * step;
 }
 
 // server/newsAndCalendar.ts
@@ -1897,6 +1887,7 @@ function updateCalendarEventInterpretation(id, interpretation) {
 // server/marketData.ts
 var quoteCache = {};
 var dailyStatsCache = {};
+var futuresBasisCache = {};
 var historyCache = {};
 var wss = null;
 var lastWsHeartbeat = 0;
@@ -2357,22 +2348,22 @@ function mapTimeframeToYahoo(tf) {
       return { interval: "1m", range: "5d" };
     case "3m":
     case "5m":
-      return { interval: "5m", range: "1mo" };
+      return { interval: "5m", range: "60d" };
     case "15m":
-      return { interval: "15m", range: "1mo" };
+      return { interval: "15m", range: "60d" };
     case "30m":
     case "45m":
-      return { interval: "30m", range: "1mo" };
+      return { interval: "30m", range: "60d" };
     case "1h":
     case "2h":
     case "4h":
       return { interval: "1h", range: "6mo" };
     case "1D":
-      return { interval: "1d", range: "2y" };
+      return { interval: "1d", range: "5y" };
     case "1W":
-      return { interval: "1wk", range: "5y" };
+      return { interval: "1wk", range: "10y" };
     case "1M":
-      return { interval: "1mo", range: "10y" };
+      return { interval: "1mo", range: "max" };
   }
 }
 function resolveHistoricalYahooTimeframe(tf, targetEndSec) {
@@ -2388,12 +2379,18 @@ function resolveHistoricalYahooTimeframe(tf, targetEndSec) {
   }
   return tf;
 }
-function aggregateBars(bars, groupCount) {
-  if (groupCount <= 1) return bars;
+function aggregateBars(bars, tf) {
+  const bucketSec = timeframeToSeconds(tf);
+  if (bucketSec <= 3600 || bars.length === 0) return bars;
+  const groups = /* @__PURE__ */ new Map();
+  for (const b of bars) {
+    const key = Math.floor(b.time / bucketSec) * bucketSec;
+    const list = groups.get(key);
+    if (list) list.push(b);
+    else groups.set(key, [b]);
+  }
   const out = [];
-  for (let i = 0; i < bars.length; i += groupCount) {
-    const chunk = bars.slice(i, i + groupCount);
-    if (chunk.length === 0) continue;
+  for (const chunk of groups.values()) {
     out.push({
       time: chunk[0].time,
       open: chunk[0].open,
@@ -2405,7 +2402,7 @@ function aggregateBars(bars, groupCount) {
   }
   return out;
 }
-async function fetchChartHistory(symbol, timeframe, limit = 350, endTimeSec) {
+async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
   const hasReplayTarget = typeof endTimeSec === "number" && Number.isFinite(endTimeSec) && endTimeSec > 0;
   const cacheKey = hasReplayTarget ? `${symbol}_${timeframe}_replay_${Math.floor(endTimeSec / 60)}` : `${symbol}_${timeframe}`;
   const cached = historyCache[cacheKey];
@@ -2475,7 +2472,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 350, endTimeSec) {
         }
       } else {
         const raw = await fetchJsonWithTimeout(
-          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 500)}`,
+          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 1e3)}`,
           8e3
         );
         if (Array.isArray(raw) && raw.length > 0) {
@@ -2532,8 +2529,26 @@ async function fetchChartHistory(symbol, timeframe, limit = 350, endTimeSec) {
         volume: Number(v)
       });
     }
-    if (effectiveTf === "2h") bars = aggregateBars(bars, 2);
-    if (effectiveTf === "4h") bars = aggregateBars(bars, 4);
+    if (effectiveTf === "2h" || effectiveTf === "4h") {
+      bars = aggregateBars(bars, effectiveTf);
+    }
+    const tfSecForNorm = timeframeToSeconds(effectiveTf);
+    if (tfSecForNorm <= 14400 && bars.length > 0) {
+      const normalized = [];
+      for (const b of bars) {
+        const bucketTime = effectiveTf === "2h" || effectiveTf === "4h" ? b.time : getBarBucketTime(b.time, effectiveTf);
+        const prev = normalized[normalized.length - 1];
+        if (prev && prev.time === bucketTime) {
+          prev.high = Math.max(prev.high, b.high);
+          prev.low = Math.min(prev.low, b.low);
+          prev.close = b.close;
+          prev.volume += b.volume;
+        } else if (!prev || bucketTime > prev.time) {
+          normalized.push({ ...b, time: bucketTime });
+        }
+      }
+      bars = normalized;
+    }
     const deduped = [];
     let lastT = 0;
     for (const b of bars) {
@@ -2546,19 +2561,34 @@ async function fetchChartHistory(symbol, timeframe, limit = 350, endTimeSec) {
     let sourceLabel = hasReplayTarget ? "Yahoo Historical Replay" : "Yahoo Finance";
     let feedStatus = "LIVE_POLL";
     const isRecentLive = !hasReplayTarget || Date.now() / 1e3 - endTimeSec < 86400 * 2;
-    if (inst.swissquoteSymbol && isRecentLive) {
-      if (!quoteCache[symbol] || quoteCache[symbol].source !== "Swissquote Spot") {
+    if (inst.swissquoteSymbol && isRecentLive && sliced.length > 0) {
+      if (!quoteCache[symbol] || quoteCache[symbol].source !== "Swissquote Spot" || Date.now() - Date.parse(quoteCache[symbol].lastUpdated || "") > 3e3) {
         await fetchSwissquoteQuotes();
       }
       const spot = quoteCache[symbol];
       if (spot?.source === "Swissquote Spot" && spot.price > 0) {
-        sliced = rebaseBarsToSpotPrice(sliced, spot.price).map((b) => ({
-          ...b,
-          open: Number(b.open.toFixed(inst.decimals)),
-          high: Number(b.high.toFixed(inst.decimals)),
-          low: Number(b.low.toFixed(inst.decimals)),
-          close: Number(b.close.toFixed(inst.decimals))
-        }));
+        const metaFutures = Number(result?.meta?.regularMarketPrice);
+        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : sliced[sliced.length - 1].close;
+        const measuredBasis = spot.price - refFutures;
+        const cachedBasis = futuresBasisCache[symbol];
+        if (!cachedBasis || Date.now() - cachedBasis.updatedAt > 18e5 || Math.abs(measuredBasis - cachedBasis.basis) > Math.max(spot.price * 5e-3, 5)) {
+          futuresBasisCache[symbol] = { basis: measuredBasis, updatedAt: Date.now() };
+        }
+        const stableBasis = futuresBasisCache[symbol].basis;
+        sliced = sliced.map((b, idx) => {
+          const isLast = idx === sliced.length - 1 && !hasReplayTarget;
+          const o = b.open + stableBasis;
+          const c = isLast ? spot.price : b.close + stableBasis;
+          const h = Math.max(b.high + stableBasis, o, c);
+          const l = Math.min(b.low + stableBasis, o, c);
+          return {
+            ...b,
+            open: Number(o.toFixed(inst.decimals)),
+            high: Number(h.toFixed(inst.decimals)),
+            low: Number(l.toFixed(inst.decimals)),
+            close: Number(c.toFixed(inst.decimals))
+          };
+        });
         sourceLabel = "Swissquote Spot";
         feedStatus = "LIVE_WS";
       }
@@ -3051,7 +3081,7 @@ function createApiApp() {
       const uid = await resolveRequestUserId(req);
       const user = getUserById(uid);
       const limits = getTierLimits(user?.tier || "PRO");
-      const requestedLimit = Math.min(Number(req.query.limit || 320), limits.historicalBars);
+      const requestedLimit = Math.min(Number(req.query.limit || 1e3), Math.max(1e3, limits.historicalBars));
       const endTimeRaw = Number(req.query.endTime);
       const endTimeSec = Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? endTimeRaw : void 0;
       const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec);

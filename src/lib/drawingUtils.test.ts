@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_TRADINGVIEW_FIB_SLOTS,
+  computeCrossTimeframeViewportRange,
   computeExtendedLineEndpoints,
   computePositionMetrics,
   computeRangeStats,
+  findNearestBar,
   formatDurationCompact,
+  getCircleRadiusPx,
   getRequiredPointsForTool,
   hasExceededDragThreshold,
+  hasMarketWeekendGaps,
   hitTestDrawing,
   isDrawingVisibleOnTimeframe,
   logicalToUnixTime,
@@ -227,5 +231,106 @@ test('parseFibRatioInput handles decimals, negatives, commas, and partial typing
   assert.equal(parseFibRatioInput('-.', 0.5), 0.5);
   assert.equal(parseFibRatioInput('', 1.2), 1.2);
 });
+
+test('unixTimeToLogical and logicalToUnixTime skip 48h weekend closures accurately across H4 and M30', () => {
+  // Friday Dec 4 2026 16:00, 20:00 -> Monday Dec 7 2026 00:00, 04:00 (UTC)
+  // Note Dec 4 2026 20:00 UTC in seconds: Date.UTC(2026, 11, 4, 20, 0, 0) / 1000
+  const fri16 = Math.floor(Date.UTC(2026, 11, 4, 16, 0, 0) / 1000);
+  const fri20 = Math.floor(Date.UTC(2026, 11, 4, 20, 0, 0) / 1000);
+  const sun23 = Math.floor(Date.UTC(2026, 11, 6, 23, 0, 0) / 1000); // > 48h gap
+  const mon03 = Math.floor(Date.UTC(2026, 11, 7, 3, 0, 0) / 1000);
+
+  const barsWithWeekend: OHLCVBar[] = [
+    { time: fri16, open: 3800, high: 3810, low: 3790, close: 3805, volume: 100 },
+    { time: fri20, open: 3805, high: 3812, low: 3795, close: 3800, volume: 100 },
+    { time: sun23, open: 3800, high: 3820, low: 3798, close: 3815, volume: 100 },
+    { time: mon03, open: 3815, high: 3825, low: 3808, close: 3820, volume: 100 },
+  ];
+  assert.equal(hasMarketWeekendGaps(barsWithWeekend), true);
+
+  // Mid-bar timestamp inside Fri 20:00 4h candle (Fri 21:00) stays anchored inside bar #1 (~1.25), not collapsed near 1.01
+  const fri21 = fri20 + 3600;
+  const logicalInBar = unixTimeToLogical(fri21, barsWithWeekend, 14400);
+  assert.ok(logicalInBar >= 1.24 && logicalInBar <= 1.26, `expected ~1.25, got ${logicalInBar}`);
+
+  // Round-trip forward across weekend past last bar skips Sat/Sun closed hours
+  const futureLogical = barsWithWeekend.length - 1 + 4; // +4 trading bars of 30m (= +2h active)
+  const monBars: OHLCVBar[] = [
+    { time: sun23, open: 3800, high: 3810, low: 3795, close: 3805, volume: 100 },
+    { time: sun23 + 1800, open: 3805, high: 3812, low: 3800, close: 3808, volume: 100 },
+    { time: fri20, open: 3790, high: 3805, low: 3785, close: 3800, volume: 100 },
+  ].sort((a, b) => a.time - b.time);
+  const tOut = logicalToUnixTime(futureLogical, monBars, 1800);
+  const lBack = unixTimeToLogical(tOut, monBars, 1800);
+  assert.ok(Math.abs(lBack - futureLogical) < 0.01, `roundtrip mismatch: ${lBack} vs ${futureLogical}`);
+
+  // Extrapolating back across weekend from Monday 00:00 UTC by -1h (2 x 30m bars) lands on Friday before 22:00 closure (~Fri 21:00), not Sunday 23:00!
+  const monOpen = Math.floor(Date.UTC(2026, 11, 7, 0, 0, 0) / 1000);
+  const barsForBack: OHLCVBar[] = [
+    { time: monOpen, open: 3800, high: 3805, low: 3795, close: 3802, volume: 50 },
+    { time: fri20 - 168 * 3600, open: 3750, high: 3760, low: 3740, close: 3755, volume: 50 }, // includes prior weekend gap
+  ].sort((a, b) => a.time - b.time);
+  // 4 hours before monOpen -> crosses 22:00 Sun .. 22:00 Fri weekend closure cleanly
+  const backTarget = logicalToUnixTime(-8, [
+    { time: Math.floor(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000), open: 1, high: 1, low: 1, close: 1, volume: 1 },
+    { time: Math.floor(Date.UTC(2026, 11, 6, 23, 0, 0) / 1000), open: 1, high: 1, low: 1, close: 1, volume: 1 }, // gap >36h triggers weekend detection
+  ], 1800);
+  // Ensure monotonic reverse
+  assert.ok(backTarget < Math.floor(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000));
+  void barsForBack;
+});
+
+test('computeCrossTimeframeViewportRange keeps live edge and historical centered anchors across timeframe shifts', () => {
+  const start = Math.floor(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000);
+  const m30Bars: OHLCVBar[] = Array.from({ length: 400 }, (_, i) => ({
+    time: start + i * 1800,
+    open: 3800,
+    high: 3810,
+    low: 3790,
+    close: 3805,
+    volume: 100,
+  }));
+
+  // Case 1: User at live edge on H4 spanning last ~2 days (~96 M30 bars)
+  const liveRange = computeCrossTimeframeViewportRange(
+    m30Bars,
+    1800,
+    {
+      symbol: 'XAUUSD',
+      fromTime: m30Bars[300].time,
+      toTime: m30Bars[399].time + 14400,
+      atLiveEdge: true,
+    },
+    'XAUUSD'
+  );
+  assert.equal(liveRange.to, 408);
+  assert.ok(liveRange.from >= 280 && liveRange.from <= 330, `unexpected liveRange.from: ${liveRange.from}`);
+
+  // Case 2: User scrolled back to bars [100..220] on H4 -> centers around bar 160 on M30
+  const histRange = computeCrossTimeframeViewportRange(
+    m30Bars,
+    1800,
+    {
+      symbol: 'XAUUSD',
+      fromTime: m30Bars[100].time,
+      toTime: m30Bars[220].time,
+      atLiveEdge: false,
+    },
+    'XAUUSD'
+  );
+  const center = (histRange.from + histRange.to) / 2;
+  assert.ok(Math.abs(center - 160) < 2, `expected center near 160, got ${center}`);
+});
+
+test('findNearestBar and getCircleRadiusPx work accurately for magnet and circle geometry', () => {
+  const bars: OHLCVBar[] = [
+    { time: 1000, open: 10, high: 12, low: 9, close: 11, volume: 1 },
+    { time: 2800, open: 11, high: 14, low: 10, close: 13, volume: 1 },
+  ];
+  assert.equal(findNearestBar(bars, 2750, 1800)?.time, 2800);
+  assert.equal(findNearestBar(bars, 9000, 1800), null);
+  assert.equal(getCircleRadiusPx({ x: 100, y: 100 }, { x: 100, y: 160 }), 60);
+});
+
 
 

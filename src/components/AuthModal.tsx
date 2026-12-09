@@ -26,7 +26,18 @@ export function AuthModal() {
       setAuthModalOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed';
-      setError(msg.includes('popup-closed') ? 'Google sign-in window was closed before completing.' : msg);
+      if (msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+        setError(
+          `Domain "${host}" belum diizinkan di Firebase Authentication. Tambahkan "${host}" ke Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (msg.includes('popup-closed')) {
+        setError('Jendela login Google ditutup sebelum proses masuk selesai.');
+      } else if (msg.includes('popup-blocked')) {
+        setError('Pop-up login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }

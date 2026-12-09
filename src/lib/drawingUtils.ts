@@ -131,6 +131,85 @@ export function isDrawingVisibleOnTimeframe(drawing: DrawingObject, timeframe: T
   return true;
 }
 
+const WEEK_SEC = 604800;
+// Epoch 0 (1970-01-01 00:00:00 UTC) is Thursday -> Fri 22:00 UTC = +165600s, Sun 22:00 UTC = +338400s
+const WEEKEND_OPEN_OFFSET = 165600;
+const WEEKEND_CLOSE_OFFSET = 338400;
+const WEEKEND_SPAN_SEC = WEEKEND_CLOSE_OFFSET - WEEKEND_OPEN_OFFSET; // 48h
+
+export function hasMarketWeekendGaps(bars: OHLCVBar[]): boolean {
+  for (let i = 1; i < bars.length; i++) {
+    if (bars[i].time - bars[i - 1].time >= 36 * 3600) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function countWeekendClosureOverlap(startSec: number, endSec: number): number {
+  if (endSec <= startSec) return 0;
+  const firstWeek = Math.floor(startSec / WEEK_SEC) - 1;
+  const lastWeek = Math.floor(endSec / WEEK_SEC);
+  if (lastWeek - firstWeek > 260) {
+    return Math.round(((endSec - startSec) / WEEK_SEC) * WEEKEND_SPAN_SEC);
+  }
+  let closed = 0;
+  for (let w = firstWeek; w <= lastWeek; w++) {
+    const wStart = w * WEEK_SEC + WEEKEND_OPEN_OFFSET;
+    const wEnd = w * WEEK_SEC + WEEKEND_CLOSE_OFFSET;
+    const ovStart = Math.max(startSec, wStart);
+    const ovEnd = Math.min(endSec, wEnd);
+    if (ovEnd > ovStart) closed += ovEnd - ovStart;
+  }
+  return closed;
+}
+
+function computeActiveMarketDiff(fromSec: number, toSec: number, skipWeekends: boolean): number {
+  const raw = toSec - fromSec;
+  if (!skipWeekends || raw === 0) return raw;
+  if (raw > 0) {
+    return Math.max(0, raw - countWeekendClosureOverlap(fromSec, toSec));
+  }
+  return -Math.max(0, -raw - countWeekendClosureOverlap(toSec, fromSec));
+}
+
+function addActiveMarketSeconds(startSec: number, activeDeltaSec: number, skipWeekends: boolean): number {
+  if (!skipWeekends || activeDeltaSec === 0) return startSec + activeDeltaSec;
+  let remaining = Math.abs(activeDeltaSec);
+  const dir = activeDeltaSec >= 0 ? 1 : -1;
+  let cursor = startSec;
+  let guard = 0;
+  while (remaining > 0.5 && guard < 260) {
+    guard++;
+    const weekBase = Math.floor(cursor / WEEK_SEC) * WEEK_SEC;
+    const off = cursor - weekBase;
+    if (dir > 0) {
+      const gapStart = weekBase + (off >= WEEKEND_CLOSE_OFFSET ? WEEK_SEC + WEEKEND_OPEN_OFFSET : WEEKEND_OPEN_OFFSET);
+      const gapEnd = gapStart + WEEKEND_SPAN_SEC;
+      if (cursor >= gapStart && cursor < gapEnd) {
+        cursor = gapEnd;
+        continue;
+      }
+      const avail = gapStart - cursor;
+      if (remaining <= avail) return cursor + remaining;
+      remaining -= avail;
+      cursor = gapEnd;
+    } else {
+      const gapEnd = weekBase + (off <= WEEKEND_OPEN_OFFSET ? -WEEK_SEC + WEEKEND_CLOSE_OFFSET : WEEKEND_CLOSE_OFFSET);
+      const gapStart = gapEnd - WEEKEND_SPAN_SEC;
+      if (cursor > gapStart && cursor <= gapEnd) {
+        cursor = gapStart;
+        continue;
+      }
+      const avail = cursor - gapEnd;
+      if (remaining <= avail) return cursor - remaining;
+      remaining -= avail;
+      cursor = gapStart;
+    }
+  }
+  return cursor + dir * remaining;
+}
+
 export function logicalToUnixTime(
   logical: number,
   bars: OHLCVBar[],
@@ -138,18 +217,22 @@ export function logicalToUnixTime(
 ): number {
   const step = Math.max(1, tfSeconds);
   if (bars.length === 0) return Math.floor(Date.now() / 1000);
+  const skipWeekends = step < 86400 && hasMarketWeekendGaps(bars);
   if (bars.length === 1 || logical <= 0) {
-    return Math.round(bars[0].time + logical * step);
+    return Math.round(addActiveMarketSeconds(bars[0].time, logical * step, skipWeekends));
   }
   const lastIdx = bars.length - 1;
   if (logical >= lastIdx) {
-    return Math.round(bars[lastIdx].time + (logical - lastIdx) * step);
+    return Math.round(addActiveMarketSeconds(bars[lastIdx].time, (logical - lastIdx) * step, skipWeekends));
   }
   const lowIdx = Math.floor(logical);
   const highIdx = Math.min(lastIdx, lowIdx + 1);
   const frac = logical - lowIdx;
   const t0 = bars[lowIdx].time;
   const t1 = bars[highIdx].time;
+  if (t1 - t0 > step * 1.6) {
+    return Math.round(t0 + Math.min(step - 1, frac * step));
+  }
   return Math.round(t0 + (t1 - t0) * frac);
 }
 
@@ -160,12 +243,13 @@ export function unixTimeToLogical(
 ): number {
   const step = Math.max(1, tfSeconds);
   if (bars.length === 0) return 0;
+  const skipWeekends = step < 86400 && hasMarketWeekendGaps(bars);
   if (bars.length === 1 || unixSec <= bars[0].time) {
-    return (unixSec - bars[0].time) / step;
+    return computeActiveMarketDiff(bars[0].time, unixSec, skipWeekends) / step;
   }
   const lastIdx = bars.length - 1;
   if (unixSec >= bars[lastIdx].time) {
-    return lastIdx + (unixSec - bars[lastIdx].time) / step;
+    return lastIdx + computeActiveMarketDiff(bars[lastIdx].time, unixSec, skipWeekends) / step;
   }
   // Binary search bracketing bars
   let lo = 0;
@@ -177,8 +261,84 @@ export function unixTimeToLogical(
   }
   const t0 = bars[lo].time;
   const t1 = bars[hi].time;
+  if (unixSec === t0) return lo;
   if (t1 <= t0) return lo;
-  return lo + (unixSec - t0) / (t1 - t0);
+  const gap = t1 - t0;
+  if (gap > step * 1.6) {
+    // Timestamp inside a higher-TF bar right before a weekend/session closure belongs to bar `lo`
+    if (unixSec < t0 + step) {
+      return lo + Math.min(0.95, (unixSec - t0) / step);
+    }
+    if (t1 - unixSec < step * 0.5) {
+      return hi - Math.min(0.25, (t1 - unixSec) / step);
+    }
+    return lo + 0.5 + 0.4 * ((unixSec - (t0 + step)) / Math.max(1, gap - step));
+  }
+  return lo + (unixSec - t0) / gap;
+}
+
+export function findNearestBar(
+  bars: OHLCVBar[],
+  unixSec: number,
+  maxDistanceSec = Infinity
+): OHLCVBar | null {
+  if (bars.length === 0) return null;
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].time <= unixSec) lo = mid;
+    else hi = mid;
+  }
+  const dLo = Math.abs(bars[lo].time - unixSec);
+  const dHi = Math.abs(bars[hi].time - unixSec);
+  const best = dHi < dLo ? bars[hi] : bars[lo];
+  return Math.abs(best.time - unixSec) <= maxDistanceSec ? best : null;
+}
+
+export interface TimeframeViewportSnapshot {
+  symbol: string;
+  fromTime: number;
+  toTime: number;
+  atLiveEdge: boolean;
+}
+
+export function computeCrossTimeframeViewportRange(
+  bars: OHLCVBar[],
+  tfSeconds: number,
+  prevView: TimeframeViewportSnapshot | null,
+  currentSymbol: string
+): { from: number; to: number } {
+  const len = bars.length;
+  if (len === 0) return { from: 0, to: 150 };
+  const defaultSpan = Math.min(len, 150);
+  if (!prevView || prevView.symbol !== currentSymbol) {
+    return { from: Math.max(0, len - defaultSpan), to: len + 8 };
+  }
+
+  const fromLog = unixTimeToLogical(prevView.fromTime, bars, tfSeconds);
+  const toLog = unixTimeToLogical(prevView.toTime, bars, tfSeconds);
+  const rawSpan = Math.round(toLog - fromLog);
+  const spanBars = Math.min(Math.max(len, 60), Math.max(70, Math.min(240, rawSpan > 12 ? rawSpan : defaultSpan)));
+
+  if (prevView.atLiveEdge) {
+    return {
+      from: Math.max(0, len - Math.min(len, spanBars)),
+      to: len + 8,
+    };
+  }
+
+  const centerLog = (fromLog + toLog) / 2;
+  const clampedCenter = Math.max(0, Math.min(len - 1, centerLog));
+  const half = spanBars / 2;
+  return {
+    from: clampedCenter - half,
+    to: clampedCenter + half,
+  };
+}
+
+export function getCircleRadiusPx(p0: ScreenPoint, p1: ScreenPoint): number {
+  return Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y));
 }
 
 export function computeExtendedLineEndpoints(
@@ -359,7 +519,7 @@ export function hitTestDrawing(
       const tp = projected[1];
       const sl = projected[2];
       if (!tp || !sl) return { hit: false, handleIndex: -1 };
-      const rightX = Math.max(p0.x + 196, tp.x);
+      const rightX = p0.x + Math.max(24, Math.abs(tp.x - p0.x));
       const minX = Math.min(p0.x, rightX) - 6;
       const maxX = Math.max(p0.x, rightX) + 6;
       const minY = Math.min(p0.y, tp.y, sl.y) - 6;
@@ -369,8 +529,8 @@ export function hitTestDrawing(
     case 'circle':
     case 'ellipse': {
       if (!p1) return { hit: false, handleIndex: -1 };
-      const rx = Math.max(12, Math.abs(p1.x - p0.x));
-      const ry = drawing.type === 'circle' ? rx : Math.max(12, Math.abs(p1.y - p0.y));
+      const rx = drawing.type === 'circle' ? getCircleRadiusPx(p0, p1) : Math.max(10, Math.abs(p1.x - p0.x));
+      const ry = drawing.type === 'circle' ? rx : Math.max(10, Math.abs(p1.y - p0.y));
       const norm = ((px - p0.x) ** 2) / (rx ** 2) + ((py - p0.y) ** 2) / (ry ** 2);
       return { hit: norm <= 1.25, handleIndex: -1 };
     }
