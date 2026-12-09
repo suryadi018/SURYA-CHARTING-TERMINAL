@@ -1,12 +1,30 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { Unsubscribe } from 'firebase/firestore';
 import { DEFAULT_CHART_APPEARANCE } from '../lib/chartUtils';
+import { DEFAULT_FAVORITE_TOOLS, getToolDisplayName } from '../lib/drawingUtils';
+import { detectDeviceLabel, diffDrawingsForCloud } from '../lib/cloudSyncUtils';
 import { googleSignIn, initAuth, logoutGoogle } from '../lib/firebaseAuth';
+import {
+  bootstrapCloudWorkspace,
+  deleteActivityEntryFromCloud,
+  logActivityToCloud,
+  resetCloudSyncTrackers,
+  subscribeUserCloudWorkspace,
+  syncChatThreadToCloud,
+  syncDrawingsDiffToCloud,
+  syncPositionsDiffToCloud,
+  syncWorkspacePatchToCloud,
+  type CloudWorkspaceSnapshot,
+} from '../lib/firebaseSync';
 import { safeParseJson } from '../lib/safeJson';
 import type {
   AppNotification,
   ChartAppearance,
   ChartPaneState,
+  ChatThread,
+  CloudSyncStatus,
   DrawingObject,
+  DrawingToolbarPrefs,
   EconomicEvent,
   LayoutGrid,
   MacroNewsItem,
@@ -15,6 +33,7 @@ import type {
   PortfolioPosition,
   SavedChartLayout,
   SubscriptionTier,
+  TerminalActivityEntry,
   TerminalAlert,
   UserProfile,
   Watchlist,
@@ -45,8 +64,11 @@ interface TerminalContextValue {
   openSymbolInChart: (symbol: string) => void;
   setActiveSymbol: (symbol: string) => void;
 
-  // Auth & Tier (Google-only)
+  // Auth & Tier (Google-only) & Cloud Sync
   user: UserProfile | null;
+  firebaseUid: string | null;
+  authReady: boolean;
+  cloudSyncStatus: CloudSyncStatus;
   limits: TierLimits;
   isGuest: boolean;
   authToken: string | null;
@@ -78,10 +100,18 @@ interface TerminalContextValue {
   saveLayouts: (next: SavedChartLayout[]) => Promise<void>;
   chartAppearance: ChartAppearance;
   saveChartAppearance: (next: ChartAppearance) => Promise<void>;
+  drawingPrefs: DrawingToolbarPrefs;
+  saveDrawingPrefs: (patch: Partial<DrawingToolbarPrefs>) => Promise<void>;
   drawings: DrawingObject[];
   saveDrawings: (next: DrawingObject[]) => Promise<void>;
   positions: PortfolioPosition[];
   savePositions: (next: PortfolioPosition[]) => Promise<void>;
+  chatThreads: ChatThread[];
+  saveChatThread: (thread: ChatThread) => Promise<void>;
+  setChatThreadsState: React.Dispatch<React.SetStateAction<ChatThread[]>>;
+  activityHistory: TerminalActivityEntry[];
+  logActivity: (entry: Omit<TerminalActivityEntry, 'id' | 'createdAt' | 'deviceLabel'>) => void;
+  deleteActivityEntry: (id: string) => Promise<void>;
   alerts: TerminalAlert[];
   saveAlerts: (next: TerminalAlert[]) => Promise<void>;
   notifications: AppNotification[];
@@ -137,6 +167,27 @@ const DEFAULT_LAYOUT: SavedChartLayout = {
   updatedAt: new Date().toISOString(),
 };
 
+const loadInitialDrawingPrefs = (): DrawingToolbarPrefs => {
+  let favoriteTools = DEFAULT_FAVORITE_TOOLS;
+  try {
+    const raw = localStorage.getItem('sbt_fav_tools');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) favoriteTools = parsed;
+    }
+  } catch {
+    // ignore storage read failure
+  }
+  return {
+    favoriteTools,
+    magnetMode: 'off',
+    stayInDrawingMode: false,
+    drawingsLocked: false,
+    drawingsHidden: false,
+    showFavoritesBar: true,
+  };
+};
+
 const TerminalContext = createContext<TerminalContextValue | null>(null);
 
 export function TerminalProvider({ children }: { children: React.ReactNode }) {
@@ -147,11 +198,24 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = authToken;
 
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const firebaseUidRef = useRef<string | null>(null);
+  firebaseUidRef.current = firebaseUid;
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>({
+    status: 'guest',
+    lastSyncedAt: null,
+  });
+
   const [user, setUser] = useState<UserProfile | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
+  userRef.current = user;
   const [limits, setLimits] = useState<TierLimits>(DEFAULT_LIMITS);
   const [isGuest, setIsGuest] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [timezone, setTimezone] = useState('Asia/Jakarta');
+  const timezoneRef = useRef('Asia/Jakarta');
+  timezoneRef.current = timezone;
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>({
     browserEnabled: true,
     emailEnabled: false,
@@ -169,10 +233,42 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const [layouts, setLayouts] = useState<SavedChartLayout[]>([DEFAULT_LAYOUT]);
   const [activeLayout, setActiveLayout] = useState<SavedChartLayout>(DEFAULT_LAYOUT);
   const [chartAppearance, setChartAppearance] = useState<ChartAppearance>(DEFAULT_CHART_APPEARANCE);
+  const [drawingPrefs, setDrawingPrefs] = useState<DrawingToolbarPrefs>(loadInitialDrawingPrefs);
   const [drawings, setDrawings] = useState<DrawingObject[]>([]);
   const [positions, setPositions] = useState<PortfolioPosition[]>([]);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [activityHistory, setActivityHistory] = useState<TerminalActivityEntry[]>([]);
   const [alerts, setAlerts] = useState<TerminalAlert[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  const watchlistsRef = useRef(watchlists);
+  watchlistsRef.current = watchlists;
+  const layoutsRef = useRef(layouts);
+  layoutsRef.current = layouts;
+  const appearanceRef = useRef(chartAppearance);
+  appearanceRef.current = chartAppearance;
+  const drawingPrefsRef = useRef(drawingPrefs);
+  drawingPrefsRef.current = drawingPrefs;
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
+  const chatThreadsRef = useRef(chatThreads);
+  chatThreadsRef.current = chatThreads;
+  const alertsRef = useRef(alerts);
+  alertsRef.current = alerts;
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  const activeSymbolRef = useRef(activeSymbol);
+  activeSymbolRef.current = activeSymbol;
+  const notifSettingsRef = useRef(notificationSettings);
+  notifSettingsRef.current = notificationSettings;
+
+  const lastSyncedDrawingsRef = useRef<DrawingObject[]>([]);
+  const drawingSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudUnsubRef = useRef<Unsubscribe | null>(null);
+  const bootstrappedUidRef = useRef<string | null>(null);
 
   const [news, setNews] = useState<MacroNewsItem[]>([]);
   const [newsLoading, setNewsLoading] = useState(true);
@@ -197,9 +293,33 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     return fetch(url, { cache: 'no-store', ...init, headers });
   }, []);
 
+  const buildCloudSnapshot = useCallback((): CloudWorkspaceSnapshot => {
+    const u = userRef.current;
+    return {
+      profile: {
+        email: u?.email || '',
+        name: u?.name || 'Trader',
+        avatarUrl: u?.avatarUrl,
+        tier: u?.tier || 'PRO',
+        timezone: timezoneRef.current || 'Asia/Jakarta',
+      },
+      activeSymbol: activeSymbolRef.current || 'XAUUSD',
+      drawingPrefs: drawingPrefsRef.current,
+      chartAppearance: appearanceRef.current,
+      notificationSettings: notifSettingsRef.current,
+      layouts: layoutsRef.current,
+      watchlists: watchlistsRef.current,
+      alerts: alertsRef.current,
+      notifications: notificationsRef.current,
+    };
+  }, []);
+
   const loadWorkspaceAndAuth = useCallback(async () => {
     try {
+      // Never overwrite active authenticated Firestore cloud data with ephemeral server /tmp guest workspace
+      if (firebaseUidRef.current) return;
       const [meRes, wsRes] = await Promise.all([apiFetch('/api/auth/me'), apiFetch('/api/workspace')]);
+      if (firebaseUidRef.current) return;
       if (meRes.ok) {
         const meData = await safeParseJson(meRes);
         setUser(meData.user);
@@ -320,7 +440,44 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     [apiFetch]
   );
 
-  // Initial load + Firebase Google Auth listener + 1s Quotes & 2s News fallback poll
+  const applyCloudWorkspace = useCallback((ws: CloudWorkspaceSnapshot, uid: string) => {
+    setUser((prev) => ({
+      id: uid,
+      email: ws.profile.email || prev?.email || '',
+      name: ws.profile.name || prev?.name || 'Trader',
+      avatarUrl: ws.profile.avatarUrl ?? prev?.avatarUrl,
+      tier: ws.profile.tier,
+      timezone: ws.profile.timezone,
+      provider: 'google',
+      createdAt: prev?.createdAt || new Date().toISOString(),
+    }));
+    setLimits(
+      ws.profile.tier === 'FREE'
+        ? { maxIndicators: 3, maxWatchlists: 1, maxAlerts: 3, maxAiPerDay: 15, allowMultiLayout: false, allowAdvancedMacro: false, historicalBars: 180 }
+        : ws.profile.tier === 'PRO'
+        ? { maxIndicators: 99, maxWatchlists: 10, maxAlerts: 50, maxAiPerDay: 150, allowMultiLayout: true, allowAdvancedMacro: true, historicalBars: 500 }
+        : DEFAULT_LIMITS
+    );
+    setTimezone(ws.profile.timezone || 'Asia/Jakarta');
+    setActiveSymbol(ws.activeSymbol || 'XAUUSD');
+    setDrawingPrefs(ws.drawingPrefs);
+    try {
+      localStorage.setItem('sbt_fav_tools', JSON.stringify(ws.drawingPrefs.favoriteTools));
+    } catch {
+      // ignore storage failure
+    }
+    setChartAppearance(ws.chartAppearance);
+    setNotificationSettings(ws.notificationSettings);
+    if (ws.layouts.length > 0) {
+      setLayouts(ws.layouts);
+      setActiveLayout((curr) => ws.layouts.find((l) => l.id === curr.id) || ws.layouts[0]);
+    }
+    setWatchlists(ws.watchlists);
+    setAlerts(ws.alerts);
+    setNotifications(ws.notifications);
+  }, []);
+
+  // Initial load + Firebase Google Auth listener + Firestore live sync + 1s Quotes & News poll
   useEffect(() => {
     loadWorkspaceAndAuth();
     refreshMarketQuotes();
@@ -328,31 +485,115 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     refreshCalendar(false);
 
     const unsubscribeAuth = initAuth(
-      (_fbUser, token) => {
+      async (fbUser, token) => {
         tokenRef.current = token;
         setAuthToken(token);
-        loadWorkspaceAndAuth();
+        setFirebaseUid(fbUser.uid);
+        firebaseUidRef.current = fbUser.uid;
+        setIsGuest(false);
+        setAuthReady(true);
+
+        setUser((prev) => ({
+          id: fbUser.uid,
+          email: fbUser.email || prev?.email || '',
+          name: fbUser.displayName || fbUser.email?.split('@')[0] || prev?.name || 'Trader',
+          avatarUrl: fbUser.photoURL || prev?.avatarUrl,
+          tier: prev?.tier || 'PRO',
+          timezone: timezoneRef.current || 'Asia/Jakarta',
+          provider: 'google',
+          createdAt: prev?.createdAt || new Date().toISOString(),
+        }));
+
+        if (bootstrappedUidRef.current === fbUser.uid) return;
+        bootstrappedUidRef.current = fbUser.uid;
+        cloudUnsubRef.current?.();
+        cloudUnsubRef.current = null;
+        setCloudSyncStatus({ status: 'syncing', lastSyncedAt: null });
+
+        try {
+          const snapshot = buildCloudSnapshot();
+          snapshot.profile.email = fbUser.email || snapshot.profile.email;
+          snapshot.profile.name = fbUser.displayName || snapshot.profile.name;
+          if (fbUser.photoURL) snapshot.profile.avatarUrl = fbUser.photoURL;
+
+          const boot = await bootstrapCloudWorkspace(
+            fbUser.uid,
+            snapshot,
+            drawingsRef.current,
+            positionsRef.current,
+            chatThreadsRef.current
+          );
+
+          if (bootstrappedUidRef.current !== fbUser.uid) return;
+          applyCloudWorkspace(boot.workspace, fbUser.uid);
+          lastSyncedDrawingsRef.current = boot.drawings;
+          setDrawings(boot.drawings);
+          setPositions(boot.positions);
+          setChatThreads(boot.chatThreads);
+          setActivityHistory(boot.activityHistory);
+          setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+
+          cloudUnsubRef.current = subscribeUserCloudWorkspace(fbUser.uid, {
+            fallbackWorkspace: boot.workspace,
+            onWorkspace: (ws) => {
+              applyCloudWorkspace(ws, fbUser.uid);
+              setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+            },
+            onDrawings: (cloudDrws) => {
+              lastSyncedDrawingsRef.current = cloudDrws;
+              if (!drawingSyncTimerRef.current) {
+                setDrawings(cloudDrws);
+              }
+              setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+            },
+            onPositions: (cloudPos) => {
+              setPositions(cloudPos);
+              setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+            },
+            onChatThreads: (cloudThreads) => {
+              setChatThreads(cloudThreads);
+              setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+            },
+            onActivityHistory: (entries) => {
+              setActivityHistory(entries);
+            },
+            onError: (msg) => {
+              setCloudSyncStatus({ status: 'error', lastSyncedAt: null, errorMessage: msg });
+            },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Cloud sync error';
+          setCloudSyncStatus({ status: 'error', lastSyncedAt: null, errorMessage: msg });
+        }
       },
       () => {
+        cloudUnsubRef.current?.();
+        cloudUnsubRef.current = null;
+        bootstrappedUidRef.current = null;
+        resetCloudSyncTrackers();
         tokenRef.current = null;
+        firebaseUidRef.current = null;
         setAuthToken(null);
+        setFirebaseUid(null);
+        setIsGuest(true);
+        setAuthReady(true);
+        setCloudSyncStatus({ status: 'guest', lastSyncedAt: null });
+        setActivityHistory([]);
+        loadWorkspaceAndAuth();
       }
     );
 
     const quotePoll = setInterval(refreshMarketQuotes, 1000);
     const newsPoll = setInterval(() => refreshNews(false, true), 1000);
     return () => {
+      cloudUnsubRef.current?.();
+      if (drawingSyncTimerRef.current) clearTimeout(drawingSyncTimerRef.current);
+      if (layoutSyncTimerRef.current) clearTimeout(layoutSyncTimerRef.current);
       unsubscribeAuth();
       clearInterval(quotePoll);
       clearInterval(newsPoll);
     };
-  }, [loadWorkspaceAndAuth, refreshMarketQuotes, refreshNews, refreshCalendar]);
-
-  // Real-time 1-second WebSocket subscription (Quotes + News)
-  const alertsRef = useRef<TerminalAlert[]>(alerts);
-  alertsRef.current = alerts;
-  const notifSettingsRef = useRef(notificationSettings);
-  notifSettingsRef.current = notificationSettings;
+  }, [applyCloudWorkspace, buildCloudSnapshot, loadWorkspaceAndAuth, refreshMarketQuotes, refreshNews, refreshCalendar]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -468,19 +709,53 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const logActivity = useCallback(
+    (entry: Omit<TerminalActivityEntry, 'id' | 'createdAt' | 'deviceLabel'>) => {
+      const uid = firebaseUidRef.current;
+      const localItem: TerminalActivityEntry = {
+        ...entry,
+        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        deviceLabel: detectDeviceLabel(),
+        createdAt: new Date().toISOString(),
+      };
+      setActivityHistory((prev) => [localItem, ...prev].slice(0, 150));
+      if (uid) {
+        logActivityToCloud(uid, entry).catch((err) => {
+          console.error('[CloudActivity]', err);
+        });
+      }
+    },
+    []
+  );
+
+  const deleteActivityEntry = useCallback(async (id: string) => {
+    setActivityHistory((prev) => prev.filter((e) => e.id !== id));
+    const uid = firebaseUidRef.current;
+    if (uid) {
+      await deleteActivityEntryFromCloud(uid, id);
+    }
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     const { token } = await googleSignIn();
     tokenRef.current = token;
     setAuthToken(token);
     setIsGuest(false);
-    await loadWorkspaceAndAuth();
-  }, [loadWorkspaceAndAuth]);
+  }, []);
 
   const logout = useCallback(async () => {
+    cloudUnsubRef.current?.();
+    cloudUnsubRef.current = null;
+    bootstrappedUidRef.current = null;
+    resetCloudSyncTrackers();
     await logoutGoogle().catch(() => {});
     tokenRef.current = null;
+    firebaseUidRef.current = null;
     setAuthToken(null);
+    setFirebaseUid(null);
     setIsGuest(true);
+    setCloudSyncStatus({ status: 'guest', lastSyncedAt: null });
+    setActivityHistory([]);
     await loadWorkspaceAndAuth();
   }, [loadWorkspaceAndAuth]);
 
@@ -491,6 +766,41 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       timezone?: string;
       notificationSettings?: Partial<NotificationSettings>;
     }) => {
+      const uid = firebaseUidRef.current;
+      if (patch.timezone) setTimezone(patch.timezone);
+      if (patch.notificationSettings) {
+        setNotificationSettings((prev) => ({ ...prev, ...patch.notificationSettings }));
+      }
+      if (patch.name || patch.tier || patch.timezone) {
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                name: patch.name ? patch.name.trim() : prev.name,
+                tier: patch.tier || prev.tier,
+                timezone: patch.timezone || prev.timezone,
+              }
+            : prev
+        );
+      }
+
+      if (uid) {
+        const cloudPatch: Record<string, unknown> = {};
+        if (patch.name) cloudPatch.name = patch.name.trim();
+        if (patch.tier) cloudPatch.tier = patch.tier;
+        if (patch.timezone) cloudPatch.timezone = patch.timezone;
+        if (patch.notificationSettings) {
+          cloudPatch.notificationSettings = {
+            ...notifSettingsRef.current,
+            ...patch.notificationSettings,
+          };
+        }
+        await syncWorkspacePatchToCloud(uid, cloudPatch);
+        setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+        apiFetch('/api/auth/profile', { method: 'PATCH', body: JSON.stringify(patch) }).catch(() => {});
+        return;
+      }
+
       const res = await apiFetch('/api/auth/profile', {
         method: 'PATCH',
         body: JSON.stringify(patch),
@@ -508,6 +818,16 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const saveWatchlists = useCallback(
     async (next: Watchlist[]) => {
       setWatchlists(next);
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        await syncWorkspacePatchToCloud(uid, { watchlists: next.slice(0, 50) });
+        setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+        apiFetch('/api/workspace/watchlists', {
+          method: 'PUT',
+          body: JSON.stringify({ watchlists: next }),
+        }).catch(() => {});
+        return;
+      }
       const res = await apiFetch('/api/workspace/watchlists', {
         method: 'PUT',
         body: JSON.stringify({ watchlists: next }),
@@ -524,6 +844,21 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const saveLayouts = useCallback(
     async (next: SavedChartLayout[]) => {
       setLayouts(next);
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        if (layoutSyncTimerRef.current) clearTimeout(layoutSyncTimerRef.current);
+        layoutSyncTimerRef.current = setTimeout(() => {
+          layoutSyncTimerRef.current = null;
+          syncWorkspacePatchToCloud(uid, { layouts: next.slice(0, 25) })
+            .then(() => setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() }))
+            .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Cloud layout sync failed'));
+        }, 1000);
+        apiFetch('/api/workspace/layouts', {
+          method: 'PUT',
+          body: JSON.stringify({ layouts: next }),
+        }).catch(() => {});
+        return;
+      }
       const res = await apiFetch('/api/workspace/layouts', {
         method: 'PUT',
         body: JSON.stringify({ layouts: next }),
@@ -540,6 +875,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const saveChartAppearance = useCallback(
     async (next: ChartAppearance) => {
       setChartAppearance(next);
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        await syncWorkspacePatchToCloud(uid, { chartAppearance: next });
+        setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+      }
       await apiFetch('/api/workspace/appearance', {
         method: 'PUT',
         body: JSON.stringify({ chartAppearance: next }),
@@ -548,31 +888,157 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     [apiFetch]
   );
 
+  const saveDrawingPrefs = useCallback(async (patch: Partial<DrawingToolbarPrefs>) => {
+    const next: DrawingToolbarPrefs = { ...drawingPrefsRef.current, ...patch };
+    drawingPrefsRef.current = next;
+    setDrawingPrefs(next);
+    if (patch.favoriteTools) {
+      try {
+        localStorage.setItem('sbt_fav_tools', JSON.stringify(patch.favoriteTools));
+      } catch {
+        // ignore
+      }
+    }
+    const uid = firebaseUidRef.current;
+    if (uid) {
+      await syncWorkspacePatchToCloud(uid, {
+        favoriteTools: next.favoriteTools.slice(0, 40),
+        magnetMode: next.magnetMode,
+        stayInDrawingMode: next.stayInDrawingMode,
+        drawingsLocked: next.drawingsLocked,
+        drawingsHidden: next.drawingsHidden,
+        showFavoritesBar: next.showFavoritesBar,
+      });
+      setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+    }
+  }, []);
+
   const saveDrawings = useCallback(
     async (next: DrawingObject[]) => {
+      const prev = drawingsRef.current;
+      drawingsRef.current = next;
       setDrawings(next);
+
+      const added = next.filter((d) => !prev.some((p) => p.id === d.id));
+      const deletedCount = prev.filter((p) => !next.some((d) => d.id === p.id)).length;
+      if (added.length > 0) {
+        const last = added[added.length - 1];
+        logActivity({
+          category: 'DRAWING',
+          action: `${getToolDisplayName(last.type)} · ${last.symbol}`,
+          detail: `Menambahkan drawing ${getToolDisplayName(last.type)} pada ${last.symbol}`,
+          symbol: last.symbol,
+        });
+      } else if (deletedCount > 0) {
+        logActivity({
+          category: 'DRAWING',
+          action: deletedCount > 1 ? `Hapus ${deletedCount} Drawing` : 'Hapus Drawing',
+          detail: `Menghapus ${deletedCount} drawing dari chart`,
+        });
+      }
+
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        if (drawingSyncTimerRef.current) clearTimeout(drawingSyncTimerRef.current);
+        const baseline = lastSyncedDrawingsRef.current;
+        const delayMs = added.length > 0 || deletedCount > 0 ? 350 : 1100;
+        drawingSyncTimerRef.current = setTimeout(() => {
+          drawingSyncTimerRef.current = null;
+          const { upserts, deletes } = diffDrawingsForCloud(baseline, drawingsRef.current);
+          if (upserts.length === 0 && deletes.length === 0) return;
+          syncDrawingsDiffToCloud(uid, baseline, drawingsRef.current)
+            .then(() => {
+              lastSyncedDrawingsRef.current = drawingsRef.current;
+              setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+            })
+            .catch((err) => {
+              setCloudSyncStatus({
+                status: 'error',
+                lastSyncedAt: null,
+                errorMessage: err instanceof Error ? err.message : 'Drawing sync failed',
+              });
+            });
+        }, delayMs);
+        apiFetch('/api/workspace/drawings', {
+          method: 'PUT',
+          body: JSON.stringify({ drawings: next }),
+        }).catch(() => {});
+        return;
+      }
+
       await apiFetch('/api/workspace/drawings', {
         method: 'PUT',
         body: JSON.stringify({ drawings: next }),
-      });
+      }).catch(() => {});
     },
-    [apiFetch]
+    [apiFetch, logActivity]
   );
 
   const savePositions = useCallback(
     async (next: PortfolioPosition[]) => {
+      const prev = positionsRef.current;
+      positionsRef.current = next;
       setPositions(next);
+
+      const created = next.find((n) => !prev.some((p) => p.id === n.id));
+      const closed = next.find((n) => {
+        const old = prev.find((p) => p.id === n.id);
+        return old && old.status === 'OPEN' && n.status === 'CLOSED';
+      });
+      if (created) {
+        logActivity({
+          category: 'ENTRY',
+          action: `Entry ${created.side} ${created.symbol}`,
+          detail: `${created.lotSize} lot @ ${created.entryPrice} (SL ${created.stopLoss} · TP ${created.takeProfit})`,
+          symbol: created.symbol,
+        });
+      } else if (closed) {
+        logActivity({
+          category: 'ENTRY',
+          action: `Close ${closed.side} ${closed.symbol}`,
+          detail: `Ditutup @ ${closed.closePrice ?? closed.entryPrice}`,
+          symbol: closed.symbol,
+        });
+      }
+
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        await syncPositionsDiffToCloud(uid, prev, next);
+        setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+      }
       await apiFetch('/api/workspace/positions', {
         method: 'PUT',
         body: JSON.stringify({ positions: next }),
-      });
+      }).catch(() => {});
     },
-    [apiFetch]
+    [apiFetch, logActivity]
   );
+
+  const saveChatThread = useCallback(async (thread: ChatThread) => {
+    setChatThreads((prev) => {
+      const exists = prev.some((t) => t.id === thread.id);
+      return exists ? prev.map((t) => (t.id === thread.id ? thread : t)) : [thread, ...prev];
+    });
+    const uid = firebaseUidRef.current;
+    if (uid) {
+      await syncChatThreadToCloud(uid, thread);
+      setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+    }
+  }, []);
 
   const saveAlerts = useCallback(
     async (next: TerminalAlert[]) => {
       setAlerts(next);
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        await syncWorkspacePatchToCloud(uid, { alerts: next.slice(0, 100) });
+        setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+        apiFetch('/api/workspace/alerts', {
+          method: 'PUT',
+          body: JSON.stringify({ alerts: next }),
+        }).catch(() => {});
+        return;
+      }
       const res = await apiFetch('/api/workspace/alerts', {
         method: 'PUT',
         body: JSON.stringify({ alerts: next }),
@@ -596,6 +1062,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       };
       setNotifications((prev) => {
         const next = [item, ...prev].slice(0, 100);
+        const uid = firebaseUidRef.current;
+        if (uid) {
+          syncWorkspacePatchToCloud(uid, { notifications: next.slice(0, 50) }).catch(() => {});
+        }
         apiFetch('/api/workspace/alerts', {
           method: 'PUT',
           body: JSON.stringify({ notifications: next }),
@@ -609,6 +1079,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => {
       const next = prev.map((n) => ({ ...n, read: true }));
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        syncWorkspacePatchToCloud(uid, { notifications: next.slice(0, 50) }).catch(() => {});
+      }
       apiFetch('/api/workspace/alerts', {
         method: 'PUT',
         body: JSON.stringify({ notifications: next }),
@@ -623,6 +1097,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       panes: prev.panes.map((p, idx) => (idx === 0 ? { ...p, symbol } : p)),
     }));
+    const uid = firebaseUidRef.current;
+    if (uid) {
+      syncWorkspacePatchToCloud(uid, { activeSymbol: symbol }).catch(() => {});
+    }
     setNav('chart');
   }, []);
 
@@ -635,6 +1113,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         openSymbolInChart,
         setActiveSymbol,
         user,
+        firebaseUid,
+        authReady,
+        cloudSyncStatus,
         limits,
         isGuest,
         authToken,
@@ -657,10 +1138,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         saveLayouts,
         chartAppearance,
         saveChartAppearance,
+        drawingPrefs,
+        saveDrawingPrefs,
         drawings,
         saveDrawings,
         positions,
         savePositions,
+        chatThreads,
+        saveChatThread,
+        setChatThreadsState: setChatThreads,
+        activityHistory,
+        logActivity,
+        deleteActivityEntry,
         alerts,
         saveAlerts,
         notifications,

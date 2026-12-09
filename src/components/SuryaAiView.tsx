@@ -3,7 +3,6 @@ import { Globe, ImagePlus, Plus, Send, Sparkles, X } from 'lucide-react';
 import { formatTimeInZone } from '../lib/analytics';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
-import type { ChatThread } from '../types/terminal';
 
 const PROMPT_PRESETS = [
   'Bagaimana kondisi fundamental Gold (XAUUSD) saat ini berdasarkan DXY & US10Y?',
@@ -57,9 +56,17 @@ function renderFormattedAiContent(content: string): React.ReactNode {
 }
 
 export function SuryaAiView() {
-  const { apiFetch, timezone, limits } = useTerminal();
+  const {
+    apiFetch,
+    timezone,
+    limits,
+    chatThreads: threads,
+    saveChatThread,
+    setChatThreadsState,
+    isGuest,
+    logActivity,
+  } = useTerminal();
 
-  const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [usage, setUsage] = useState<{ date: string; count: number }>({ date: '', count: 0 });
   const [input, setInput] = useState('');
@@ -76,14 +83,20 @@ export function SuryaAiView() {
     apiFetch('/api/ai/threads')
       .then((r) => safeParseJson(r))
       .then((d) => {
-        if (Array.isArray(d.threads)) {
-          setThreads(d.threads);
+        if (isGuest && Array.isArray(d.threads)) {
+          setChatThreadsState(d.threads);
           if (d.threads[0]) setActiveThreadId(d.threads[0].id);
         }
         if (d.usage) setUsage(d.usage);
       })
       .catch(() => {});
-  }, [apiFetch]);
+  }, [apiFetch, isGuest, setChatThreadsState]);
+
+  useEffect(() => {
+    if (!activeThreadId && threads.length > 0) {
+      setActiveThreadId(threads[0].id);
+    }
+  }, [activeThreadId, threads]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || threads[0];
 
@@ -99,7 +112,7 @@ export function SuryaAiView() {
       });
       const data = await safeParseJson(res);
       if (res.ok && data.thread) {
-        setThreads((prev) => [data.thread, ...prev]);
+        await saveChatThread(data.thread);
         setActiveThreadId(data.thread.id);
       }
     } catch (err) {
@@ -131,6 +144,13 @@ export function SuryaAiView() {
         method: 'POST',
         body: JSON.stringify({
           threadId: activeThread?.id,
+          threadTitle: activeThread?.title,
+          history: activeThread?.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt,
+          })),
           message: text,
           imageBase64,
           imageMimeType,
@@ -140,13 +160,15 @@ export function SuryaAiView() {
       const data = await safeParseJson(res);
       if (!res.ok) throw new Error(data.error || 'Permintaan SURYA AI gagal diproses');
 
-      setThreads((prev) => {
-        const exists = prev.some((t) => t.id === data.thread.id);
-        return exists
-          ? prev.map((t) => (t.id === data.thread.id ? data.thread : t))
-          : [data.thread, ...prev];
+      if (data.thread) {
+        await saveChatThread(data.thread);
+        setActiveThreadId(data.thread.id);
+      }
+      logActivity({
+        category: 'AI',
+        action: 'Konsultasi Surya AI',
+        detail: text.slice(0, 140),
       });
-      setActiveThreadId(data.thread.id);
       if (data.usage) setUsage(data.usage);
       if (!customText) setInput('');
       setImageBase64(null);

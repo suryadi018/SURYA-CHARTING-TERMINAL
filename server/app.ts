@@ -344,7 +344,7 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const { threadId, message, imageBase64, imageMimeType, useSearch } = req.body || {};
+      const { threadId, message, history: clientHistory, threadTitle, imageBase64, imageMimeType, useSearch } = req.body || {};
       if (!message || !String(message).trim()) {
         res.status(400).json({ error: 'Message text is required.' });
         return;
@@ -352,10 +352,29 @@ export function createApiApp(): express.Express {
 
       let thread = ws.chatThreads.find((t) => t.id === threadId);
       if (!thread) {
+        const restoredMessages = Array.isArray(clientHistory)
+          ? clientHistory
+              .slice(-16)
+              .filter(
+                (m: any) =>
+                  m &&
+                  (m.role === 'user' || m.role === 'assistant') &&
+                  typeof m.content === 'string'
+              )
+              .map((m: any, idx: number) => ({
+                id: typeof m.id === 'string' ? m.id : `restored_${Date.now()}_${idx}`,
+                role: m.role as 'user' | 'assistant',
+                content: String(m.content).slice(0, 6000),
+                createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+              }))
+          : [];
         thread = {
-          id: `thread_${Date.now()}`,
-          title: String(message).slice(0, 42),
-          messages: [],
+          id: typeof threadId === 'string' && threadId.trim() ? threadId.trim().slice(0, 80) : `thread_${Date.now()}`,
+          title:
+            typeof threadTitle === 'string' && threadTitle.trim()
+              ? threadTitle.trim().slice(0, 64)
+              : String(message).slice(0, 42),
+          messages: restoredMessages,
           updatedAt: new Date().toISOString(),
         };
         ws.chatThreads.unshift(thread);

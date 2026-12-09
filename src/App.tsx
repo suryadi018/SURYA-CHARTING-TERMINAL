@@ -30,6 +30,7 @@ import { PortfolioView } from './components/PortfolioView';
 import { AlertsView } from './components/AlertsView';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -246,8 +247,10 @@ function TerminalShell() {
 
 export default function App() {
   return (
-    <TerminalProvider>
-      <TerminalShell />
-    </TerminalProvider>
+    <ErrorBoundary>
+      <TerminalProvider>
+        <TerminalShell />
+      </TerminalProvider>
+    </ErrorBoundary>
   );
 }

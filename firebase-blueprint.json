@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root per-user Google-synced terminal workspace configuration, preferences, toolbars, chart appearance, layouts, watchlists, and alert rules.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the Google account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["FREE", "PRO", "INSTITUTIONAL"]
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeSymbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "favoriteTools": {
+          "type": "array",
+          "description": "Bounded list of user's favorite drawing tool IDs."
+        },
+        "magnetMode": {
+          "type": "string",
+          "enum": ["off", "weak", "strong"]
+        },
+        "stayInDrawingMode": {
+          "type": "boolean"
+        },
+        "drawingsLocked": {
+          "type": "boolean"
+        },
+        "drawingsHidden": {
+          "type": "boolean"
+        },
+        "showFavoritesBar": {
+          "type": "boolean"
+        },
+        "chartAppearance": {
+          "type": "object"
+        },
+        "notificationSettings": {
+          "type": "object"
+        },
+        "layouts": {
+          "type": "array"
+        },
+        "watchlists": {
+          "type": "array"
+        },
+        "alerts": {
+          "type": "array"
+        },
+        "notifications": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "tier",
+        "timezone",
+        "activeSymbol",
+        "favoriteTools",
+        "magnetMode",
+        "stayInDrawingMode",
+        "drawingsLocked",
+        "drawingsHidden",
+        "showFavoritesBar",
+        "chartAppearance",
+        "notificationSettings",
+        "layouts",
+        "watchlists",
+        "alerts",
+        "notifications",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChartDrawing": {
+      "title": "ChartDrawing",
+      "description": "Single persisted TradingView-style chart drawing annotation anchored by Unix timestamp & price.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "points": {
+          "type": "array"
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "symbol", "type", "points", "color", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "TradePosition": {
+      "title": "TradePosition",
+      "description": "Open or closed portfolio trade entry logged in the user's ledger.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "side": {
+          "type": "string",
+          "enum": ["LONG", "SHORT"]
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "takeProfit": {
+          "type": "number"
+        },
+        "lotSize": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "CLOSED"]
+        },
+        "closePrice": {
+          "type": "number"
+        },
+        "openedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "closedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "symbol",
+        "side",
+        "entryPrice",
+        "stopLoss",
+        "takeProfit",
+        "lotSize",
+        "status",
+        "openedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiChatThread": {
+      "title": "AiChatThread",
+      "description": "Persisted Surya AI conversation thread synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "messages": {
+          "type": "array"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "title", "messages", "updatedAtIso", "createdAt", "updatedAt"]
+    },
+    "ActivityHistoryEntry": {
+      "title": "ActivityHistoryEntry",
+      "description": "Immutable terminal usage & entry history log entry (drawings, trade entries, layout changes, alerts, AI sessions).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["DRAWING", "ENTRY", "CHART", "ALERT", "AI"]
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "timeframe": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "deviceLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "category", "action", "detail", "createdAtIso", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Root private Google user workspace settings, chart layouts, indicators, watchlists, favorite drawing tools, and alerts."
+    },
+    "/users/{userId}/drawings/{drawingId}": {
+      "schema": { "$ref": "#/entities/ChartDrawing" },
+      "description": "User's chart drawings synced across all devices logged into the same Google account."
+    },
+    "/users/{userId}/positions/{positionId}": {
+      "schema": { "$ref": "#/entities/TradePosition" },
+      "description": "User's open and closed trading entry history synced across all devices."
+    },
+    "/users/{userId}/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/AiChatThread" },
+      "description": "User's Surya AI analysis chat threads synced across all devices."
+    },
+    "/users/{userId}/activityHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/ActivityHistoryEntry" },
+      "description": "User's chronological terminal usage and entry history timeline synced across devices."
+    }
+  }
+}

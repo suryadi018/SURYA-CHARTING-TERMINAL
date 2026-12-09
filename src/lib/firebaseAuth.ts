@@ -6,6 +6,7 @@ import {
   signInWithPopup,
   type User,
 } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = [
@@ -13,8 +14,9 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile',
 ];
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+export const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -55,8 +57,7 @@ export const googleSignIn = async (): Promise<{ user: User; token: string }> => 
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const token = credential?.accessToken || (await result.user.getIdToken());
+    const token = await result.user.getIdToken();
     if (!token) {
       throw new Error('Unable to retrieve Google authentication token.');
     }
@@ -67,7 +68,18 @@ export const googleSignIn = async (): Promise<{ user: User; token: string }> => 
   }
 };
 
-export const getAccessToken = async (): Promise<string | null> => cachedAccessToken;
+export const getAccessToken = async (): Promise<string | null> => {
+  if (auth.currentUser) {
+    try {
+      const fresh = await auth.currentUser.getIdToken();
+      cachedAccessToken = fresh;
+      return fresh;
+    } catch {
+      return cachedAccessToken;
+    }
+  }
+  return cachedAccessToken;
+};
 
 export const logoutGoogle = async (): Promise<void> => {
   cachedAccessToken = null;

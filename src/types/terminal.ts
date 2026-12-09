@@ -423,6 +423,34 @@ export interface ChatThread {
   updatedAt: string;
 }
 
+export interface DrawingToolbarPrefs {
+  favoriteTools: DrawingToolType[];
+  magnetMode: MagnetMode;
+  stayInDrawingMode: boolean;
+  drawingsLocked: boolean;
+  drawingsHidden: boolean;
+  showFavoritesBar: boolean;
+}
+
+export type ActivityCategory = 'DRAWING' | 'ENTRY' | 'CHART' | 'ALERT' | 'AI';
+
+export interface TerminalActivityEntry {
+  id: string;
+  category: ActivityCategory;
+  action: string;
+  detail: string;
+  symbol?: string;
+  timeframe?: string;
+  deviceLabel?: string;
+  createdAt: string;
+}
+
+export interface CloudSyncStatus {
+  status: 'guest' | 'syncing' | 'synced' | 'error';
+  lastSyncedAt: string | null;
+  errorMessage?: string;
+}
+
 export type NavSection =
   | 'overview'
   | 'chart'
@@ -434,3 +462,4 @@ export type NavSection =
   | 'portfolio'
   | 'alerts'
   | 'settings';
+

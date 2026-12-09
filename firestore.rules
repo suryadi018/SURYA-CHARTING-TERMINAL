@@ -1,0 +1,331 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is int || data[key] is float);
+    }
+
+    function isValidOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isValidOptionalList(data, key, maxLen) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
+    }
+
+    function isValidBoundedList(lst, maxLen) {
+      return lst is list && lst.size() <= maxLen;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserWorkspace(data, userId) {
+      let reqKeys = [
+        'uid', 'email', 'name', 'tier', 'timezone', 'activeSymbol',
+        'favoriteTools', 'magnetMode', 'stayInDrawingMode', 'drawingsLocked',
+        'drawingsHidden', 'showFavoritesBar', 'chartAppearance', 'notificationSettings',
+        'layouts', 'watchlists', 'alerts', 'notifications', 'createdAt', 'updatedAt'
+      ];
+      let allKeys = [
+        'uid', 'email', 'name', 'avatarUrl', 'tier', 'timezone', 'activeSymbol',
+        'favoriteTools', 'magnetMode', 'stayInDrawingMode', 'drawingsLocked',
+        'drawingsHidden', 'showFavoritesBar', 'chartAppearance', 'notificationSettings',
+        'layouts', 'watchlists', 'alerts', 'notifications', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(allKeys)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.email is string && data.email.size() <= 200
+        && data.name is string && data.name.size() <= 100
+        && isValidOptionalString(data, 'avatarUrl', 500)
+        && data.tier in ['FREE', 'PRO', 'INSTITUTIONAL']
+        && data.timezone is string && data.timezone.size() <= 64
+        && data.activeSymbol is string && data.activeSymbol.size() <= 32
+        && isValidBoundedList(data.favoriteTools, 40)
+        && (data.favoriteTools.size() == 0 || data.favoriteTools[0] is string)
+        && data.magnetMode in ['off', 'weak', 'strong']
+        && data.stayInDrawingMode is bool
+        && data.drawingsLocked is bool
+        && data.drawingsHidden is bool
+        && data.showFavoritesBar is bool
+        && data.chartAppearance is map
+        && data.notificationSettings is map
+        && isValidBoundedList(data.layouts, 25)
+        && (data.layouts.size() == 0 || data.layouts[0] is map)
+        && isValidBoundedList(data.watchlists, 50)
+        && (data.watchlists.size() == 0 || data.watchlists[0] is map)
+        && isValidBoundedList(data.alerts, 100)
+        && (data.alerts.size() == 0 || data.alerts[0] is map)
+        && isValidBoundedList(data.notifications, 50)
+        && (data.notifications.size() == 0 || data.notifications[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrawing(data, drawingId) {
+      let reqKeys = ['ownerId', 'id', 'symbol', 'type', 'points', 'color', 'createdAtIso', 'createdAt', 'updatedAt'];
+      let allKeys = [
+        'ownerId', 'id', 'symbol', 'type', 'points', 'color', 'createdAtIso', 'createdAt', 'updatedAt',
+        'strokeWidth', 'lineStyle', 'fillColor', 'fillOpacity', 'extendLeft', 'extendRight',
+        'showMiddlePoint', 'showPriceLabels', 'showStats', 'text', 'textColor', 'fontSize',
+        'bold', 'italic', 'textAlign', 'riskAmount', 'accountSize', 'fibLevels', 'fibConfigs',
+        'fibTrendLineVisible', 'fibTrendLineColor', 'fibTrendLineStyle', 'fibOneColor',
+        'fibShowBackground', 'fibBgOpacity', 'visibility', 'locked', 'visible'
+      ];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(allKeys)
+        && data.ownerId == request.auth.uid
+        && data.id == drawingId
+        && isValidId(data.id)
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 40
+        && data.points is list && data.points.size() >= 1 && data.points.size() <= 2000 && data.points[0] is map
+        && data.color is string && data.color.size() <= 32
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && isValidOptionalNumber(data, 'strokeWidth')
+        && isValidOptionalString(data, 'lineStyle', 16)
+        && isValidOptionalString(data, 'fillColor', 32)
+        && isValidOptionalNumber(data, 'fillOpacity')
+        && isValidOptionalBool(data, 'extendLeft')
+        && isValidOptionalBool(data, 'extendRight')
+        && isValidOptionalBool(data, 'showMiddlePoint')
+        && isValidOptionalBool(data, 'showPriceLabels')
+        && isValidOptionalBool(data, 'showStats')
+        && isValidOptionalString(data, 'text', 1000)
+        && isValidOptionalString(data, 'textColor', 32)
+        && isValidOptionalNumber(data, 'fontSize')
+        && isValidOptionalBool(data, 'bold')
+        && isValidOptionalBool(data, 'italic')
+        && isValidOptionalString(data, 'textAlign', 16)
+        && isValidOptionalNumber(data, 'riskAmount')
+        && isValidOptionalNumber(data, 'accountSize')
+        && isValidOptionalList(data, 'fibLevels', 32)
+        && isValidOptionalList(data, 'fibConfigs', 32)
+        && isValidOptionalBool(data, 'fibTrendLineVisible')
+        && isValidOptionalString(data, 'fibTrendLineColor', 32)
+        && isValidOptionalString(data, 'fibTrendLineStyle', 16)
+        && (!('fibOneColor' in data) || data.fibOneColor == null || (data.fibOneColor is string && data.fibOneColor.size() <= 32))
+        && isValidOptionalBool(data, 'fibShowBackground')
+        && isValidOptionalNumber(data, 'fibBgOpacity')
+        && (!('visibility' in data) || data.visibility is map)
+        && isValidOptionalBool(data, 'locked')
+        && isValidOptionalBool(data, 'visible')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPosition(data, positionId) {
+      let reqKeys = [
+        'ownerId', 'id', 'symbol', 'side', 'entryPrice', 'stopLoss', 'takeProfit',
+        'lotSize', 'status', 'openedAt', 'createdAt', 'updatedAt'
+      ];
+      let allKeys = [
+        'ownerId', 'id', 'symbol', 'side', 'entryPrice', 'stopLoss', 'takeProfit',
+        'lotSize', 'status', 'closePrice', 'openedAt', 'closedAt', 'notes', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(allKeys)
+        && data.ownerId == request.auth.uid
+        && data.id == positionId
+        && isValidId(data.id)
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.side in ['LONG', 'SHORT']
+        && (data.entryPrice is int || data.entryPrice is float) && data.entryPrice > 0
+        && (data.stopLoss is int || data.stopLoss is float) && data.stopLoss >= 0
+        && (data.takeProfit is int || data.takeProfit is float) && data.takeProfit >= 0
+        && (data.lotSize is int || data.lotSize is float) && data.lotSize > 0
+        && data.status in ['OPEN', 'CLOSED']
+        && isValidOptionalNumber(data, 'closePrice')
+        && data.openedAt is string && data.openedAt.size() <= 64
+        && isValidOptionalString(data, 'closedAt', 64)
+        && isValidOptionalString(data, 'notes', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, threadId) {
+      let reqKeys = ['ownerId', 'id', 'title', 'messages', 'updatedAtIso', 'createdAt', 'updatedAt'];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(reqKeys)
+        && data.ownerId == request.auth.uid
+        && data.id == threadId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.messages is list && data.messages.size() <= 200
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityEntry(data, entryId) {
+      let reqKeys = ['ownerId', 'id', 'category', 'action', 'detail', 'createdAtIso', 'createdAt'];
+      let allKeys = [
+        'ownerId', 'id', 'category', 'action', 'detail', 'symbol', 'timeframe', 'deviceLabel', 'createdAtIso', 'createdAt'
+      ];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(allKeys)
+        && data.ownerId == request.auth.uid
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.category in ['DRAWING', 'ENTRY', 'CHART', 'ALERT', 'AI']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.detail is string && data.detail.size() <= 500
+        && isValidOptionalString(data, 'symbol', 32)
+        && isValidOptionalString(data, 'timeframe', 16)
+        && isValidOptionalString(data, 'deviceLabel', 80)
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'name', 'avatarUrl', 'tier', 'timezone', 'notificationSettings', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'activeSymbol', 'favoriteTools', 'magnetMode', 'stayInDrawingMode',
+            'drawingsLocked', 'drawingsHidden', 'showFavoritesBar', 'chartAppearance',
+            'layouts', 'watchlists', 'alerts', 'notifications', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'name', 'avatarUrl', 'tier', 'timezone', 'activeSymbol',
+            'favoriteTools', 'magnetMode', 'stayInDrawingMode', 'drawingsLocked',
+            'drawingsHidden', 'showFavoritesBar', 'chartAppearance', 'notificationSettings',
+            'layouts', 'watchlists', 'alerts', 'notifications', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /drawings/{drawingId} {
+        allow get: if isOwner(userId) && isValidId(drawingId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(drawingId)
+          && isValidDrawing(incoming(), drawingId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(drawingId)
+          && isValidDrawing(incoming(), drawingId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'symbol', 'type', 'points', 'color', 'strokeWidth', 'lineStyle',
+            'fillColor', 'fillOpacity', 'extendLeft', 'extendRight', 'showMiddlePoint',
+            'showPriceLabels', 'showStats', 'text', 'textColor', 'fontSize', 'bold',
+            'italic', 'textAlign', 'riskAmount', 'accountSize', 'fibLevels', 'fibConfigs',
+            'fibTrendLineVisible', 'fibTrendLineColor', 'fibTrendLineStyle', 'fibOneColor',
+            'fibShowBackground', 'fibBgOpacity', 'visibility', 'locked', 'visible', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(drawingId);
+      }
+
+      match /positions/{positionId} {
+        allow get: if isOwner(userId) && isValidId(positionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(positionId)
+          && isValidPosition(incoming(), positionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(positionId)
+          && isValidPosition(incoming(), positionId)
+          && existing().status == 'OPEN'
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().status == 'CLOSED' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'closePrice', 'closedAt', 'updatedAt'
+            ])) ||
+            (incoming().status == 'OPEN' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stopLoss', 'takeProfit', 'lotSize', 'notes', 'updatedAt'
+            ]))
+          );
+        allow delete: if isOwner(userId) && isValidId(positionId);
+      }
+
+      match /chatThreads/{threadId} {
+        allow get: if isOwner(userId) && isValidId(threadId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(threadId)
+          && isValidChatThread(incoming(), threadId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(threadId)
+          && isValidChatThread(incoming(), threadId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'messages', 'updatedAtIso', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(threadId);
+      }
+
+      match /activityHistory/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(entryId)
+          && isValidActivityEntry(incoming(), entryId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+    }
+  }
+}

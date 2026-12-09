@@ -1,9 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { LogOut, ShieldCheck, X } from 'lucide-react';
+import { Cloud, LogOut, ShieldCheck, X } from 'lucide-react';
 import { useTerminal } from '../context/TerminalContext';
 
 export function AuthModal() {
-  const { authModalOpen, setAuthModalOpen, signInWithGoogle, logout, user, isGuest } = useTerminal();
+  const {
+    authModalOpen,
+    setAuthModalOpen,
+    signInWithGoogle,
+    logout,
+    user,
+    isGuest,
+    cloudSyncStatus,
+    drawings,
+    positions,
+    activityHistory,
+  } = useTerminal();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,10 +75,10 @@ export function AuthModal() {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-semibold text-slate-100">
-              {isGuest ? 'Sign in to SURYA BAFFET TERMINAL' : 'Google Account Connected'}
+              {isGuest ? 'Masuk ke SURYA BAFFET TERMINAL' : 'Akun Google Terhubung'}
             </h3>
             <p className="text-xs text-slate-400 mt-1">
-              Authentication is exclusively via your Google Account to sync chart colors, indicators, drawings, and watchlists.
+              Login dengan akun Google untuk menyimpan otomatis semua drawing tools, favorit toolbar, riwayat entri posisi, aktivitas terminal, layout, dan riwayat AI lintas perangkat.
             </p>
           </div>
           <button
@@ -105,14 +116,24 @@ export function AuthModal() {
                   </svg>
                 </div>
                 <span className="gsi-material-button-contents">
-                  {busy ? 'Connecting Google Account...' : 'Sign in with Google'}
+                  {busy ? 'Menghubungkan Akun Google...' : 'Sign in with Google'}
                 </span>
               </div>
             </button>
 
+            <div className="bg-[#131B2B]/70 border border-slate-800 rounded-md p-3 space-y-1.5 text-[11px] text-slate-300">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-400">
+                <Cloud className="w-3.5 h-3.5" />
+                <span>Sinkronisasi Cloud Lintas Perangkat</span>
+              </div>
+              <p className="text-slate-400 leading-relaxed">
+                Login dari HP lain atau laptop berbeda tetap memuat drawing chart, alat favorit, posisi trading, dan riwayat aktivitas Anda tanpa hilang.
+              </p>
+            </div>
+
             <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-1">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Single-click Google verification · No separate password required</span>
+              <span>Verifikasi Google sekali klik · Tanpa kata sandi terpisah</span>
             </div>
           </div>
         ) : (
@@ -137,6 +158,47 @@ export function AuthModal() {
               </div>
             </div>
 
+            <div className="p-3 bg-[#131B2B]/60 border border-slate-800 rounded-md space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
+                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                  Cloud Backup Akun Google
+                </span>
+                <span
+                  className={`font-mono text-[11px] ${
+                    cloudSyncStatus.status === 'error'
+                      ? 'text-rose-400'
+                      : cloudSyncStatus.status === 'syncing'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {cloudSyncStatus.status === 'error'
+                    ? 'Sync Error'
+                    : cloudSyncStatus.status === 'syncing'
+                    ? 'Menyinkronkan...'
+                    : 'Tersinkron'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[11px] text-center">
+                <div className="bg-[#090E18] border border-slate-800 rounded p-2">
+                  <div className="text-slate-100 font-bold">{drawings.length}</div>
+                  <div className="text-slate-500 text-[10px] font-sans">Drawings</div>
+                </div>
+                <div className="bg-[#090E18] border border-slate-800 rounded p-2">
+                  <div className="text-slate-100 font-bold">{positions.length}</div>
+                  <div className="text-slate-500 text-[10px] font-sans">Entri Trade</div>
+                </div>
+                <div className="bg-[#090E18] border border-slate-800 rounded p-2">
+                  <div className="text-slate-100 font-bold">{activityHistory.length}</div>
+                  <div className="text-slate-500 text-[10px] font-sans">Riwayat</div>
+                </div>
+              </div>
+              {cloudSyncStatus.errorMessage && (
+                <p className="text-[11px] text-rose-300">{cloudSyncStatus.errorMessage}</p>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleLogout}
@@ -144,7 +206,7 @@ export function AuthModal() {
               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium bg-[#131B2B] hover:bg-slate-800 border border-slate-700 text-rose-400 rounded transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign out of Google
+              Keluar dari Akun Google
             </button>
           </div>
         )}

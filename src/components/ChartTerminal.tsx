@@ -17,7 +17,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { DEFAULT_FAVORITE_TOOLS, reorderDrawingZOrder } from '../lib/drawingUtils';
+import { reorderDrawingZOrder } from '../lib/drawingUtils';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../lib/indicators';
 import { getInstrument, INSTRUMENTS } from '../lib/instruments';
 import { buildPanesForGrid, useTerminal } from '../context/TerminalContext';
@@ -48,6 +48,11 @@ export function ChartTerminal() {
     saveChartAppearance,
     drawings,
     saveDrawings,
+    drawingPrefs,
+    saveDrawingPrefs,
+    activeSymbol,
+    setActiveSymbol,
+    logActivity,
     limits,
     alerts,
     saveAlerts,
@@ -59,23 +64,14 @@ export function ChartTerminal() {
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
   const [fullscreen, setFullscreen] = useState(false);
 
-  const [magnetMode, setMagnetMode] = useState<MagnetMode>('off');
-  const [stayInDrawingMode, setStayInDrawingMode] = useState(false);
-  const [drawingsLocked, setDrawingsLocked] = useState(false);
-  const [drawingsHidden, setDrawingsHidden] = useState(false);
-  const [favoriteTools, setFavoriteTools] = useState<DrawingToolType[]>(() => {
-    try {
-      const raw = localStorage.getItem('sbt_fav_tools');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore storage failure
-    }
-    return DEFAULT_FAVORITE_TOOLS;
-  });
-  const [showFavoritesBar, setShowFavoritesBar] = useState(true);
+  const {
+    magnetMode,
+    stayInDrawingMode,
+    drawingsLocked,
+    drawingsHidden,
+    favoriteTools,
+    showFavoritesBar,
+  } = drawingPrefs;
   const [zoomTrigger, setZoomTrigger] = useState(0);
   const [resetViewTrigger, setResetViewTrigger] = useState(0);
 
@@ -110,19 +106,15 @@ export function ChartTerminal() {
   const activePane = activeLayout.panes[selectedPaneIdx] || activeLayout.panes[0];
 
   const toggleFavoriteTool = (tool: DrawingToolType) => {
-    setFavoriteTools((prev) => {
-      const next = prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool];
-      try {
-        localStorage.setItem('sbt_fav_tools', JSON.stringify(next));
-      } catch {
-        // ignore storage error
-      }
-      return next;
-    });
+    const next = favoriteTools.includes(tool)
+      ? favoriteTools.filter((t) => t !== tool)
+      : [...favoriteTools, tool];
+    void saveDrawingPrefs({ favoriteTools: next });
   };
 
   const cycleMagnetMode = () => {
-    setMagnetMode((m) => (m === 'off' ? 'weak' : m === 'weak' ? 'strong' : 'off'));
+    const next: MagnetMode = magnetMode === 'off' ? 'weak' : magnetMode === 'weak' ? 'strong' : 'off';
+    void saveDrawingPrefs({ magnetMode: next });
   };
 
   const drawingsSnapshotRef = useRef<DrawingObject[]>(drawings);
@@ -231,9 +223,25 @@ export function ChartTerminal() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTool, undoStack, redoStack, drawings, activePane.symbol, quotes, quickIntervalInput, replaySelectMode]);
 
+  const persistActiveLayoutChange = (nextLayout: SavedChartLayout) => {
+    setActiveLayout(nextLayout);
+    const nextLayouts = layouts.some((l) => l.id === nextLayout.id)
+      ? layouts.map((l) => (l.id === nextLayout.id ? nextLayout : l))
+      : [nextLayout, ...layouts];
+    void saveLayouts(nextLayouts);
+  };
+
   const updatePane = (idx: number, patch: Partial<ChartPaneState>) => {
     const nextPanes = activeLayout.panes.map((p, i) => (i === idx ? { ...p, ...patch } : p));
-    setActiveLayout({ ...activeLayout, panes: nextPanes, updatedAt: new Date().toISOString() });
+    const nextLayout: SavedChartLayout = {
+      ...activeLayout,
+      panes: nextPanes,
+      updatedAt: new Date().toISOString(),
+    };
+    persistActiveLayoutChange(nextLayout);
+    if (idx === 0 && patch.symbol && patch.symbol !== activeSymbol) {
+      setActiveSymbol(patch.symbol);
+    }
   };
 
   const handleGridChange = (grid: LayoutGrid) => {
@@ -242,7 +250,12 @@ export function ChartTerminal() {
       return;
     }
     const nextPanes = buildPanesForGrid(grid, activeLayout.panes);
-    setActiveLayout({ ...activeLayout, grid, panes: nextPanes, updatedAt: new Date().toISOString() });
+    persistActiveLayoutChange({
+      ...activeLayout,
+      grid,
+      panes: nextPanes,
+      updatedAt: new Date().toISOString(),
+    });
     setSelectedPaneIdx(0);
     setLayoutMessage(null);
   };
@@ -254,6 +267,12 @@ export function ChartTerminal() {
     }
     const inst = createIndicatorInstance(id);
     updatePane(selectedPaneIdx, { indicators: [...activePane.indicators, inst] });
+    logActivity({
+      category: 'CHART',
+      action: `Tambah Indikator ${inst.name}`,
+      detail: `Dipasang pada ${activePane.symbol} (${activePane.timeframe})`,
+      symbol: activePane.symbol,
+    });
     setIndicatorModalOpen(false);
   };
 
@@ -288,6 +307,12 @@ export function ChartTerminal() {
     setActiveLayout(saved);
     setLayoutNameInput('');
     setLayoutMessage(`Saved template "${name}"`);
+    logActivity({
+      category: 'CHART',
+      action: `Simpan Template: ${name}`,
+      detail: `${saved.grid} layout · ${activePane.symbol}`,
+      symbol: activePane.symbol,
+    });
   };
 
   const handleQuickAlert = async (symbol: string, currentPrice: number) => {
@@ -311,6 +336,12 @@ export function ChartTerminal() {
       title: `Price Alert Created: ${symbol}`,
       body: `Will notify when ${symbol} trades above ${target}`,
       severity: 'success',
+    });
+    logActivity({
+      category: 'ALERT',
+      action: `Alert Harga ${symbol}`,
+      detail: `Target ABOVE ${target}`,
+      symbol,
     });
     setLayoutMessage(`Alert armed for ${symbol} @ ${target}`);
   };
@@ -656,15 +687,15 @@ export function ChartTerminal() {
           magnetMode={magnetMode}
           onCycleMagnet={cycleMagnetMode}
           stayInDrawingMode={stayInDrawingMode}
-          onToggleStayInDrawingMode={() => setStayInDrawingMode((s) => !s)}
+          onToggleStayInDrawingMode={() => saveDrawingPrefs({ stayInDrawingMode: !stayInDrawingMode })}
           drawingsLocked={drawingsLocked}
-          onToggleLockDrawings={() => setDrawingsLocked((l) => !l)}
+          onToggleLockDrawings={() => saveDrawingPrefs({ drawingsLocked: !drawingsLocked })}
           drawingsHidden={drawingsHidden}
-          onToggleHideDrawings={() => setDrawingsHidden((h) => !h)}
+          onToggleHideDrawings={() => saveDrawingPrefs({ drawingsHidden: !drawingsHidden })}
           favoriteTools={favoriteTools}
           onToggleFavorite={toggleFavoriteTool}
           showFavoritesBar={showFavoritesBar}
-          onToggleShowFavoritesBar={() => setShowFavoritesBar((v) => !v)}
+          onToggleShowFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: !showFavoritesBar })}
           onClearDrawings={() => {
             saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
             setSelectedDrawingId(null);
@@ -693,7 +724,7 @@ export function ChartTerminal() {
                 favoriteTools={favoriteTools}
                 showFavoritesBar={showFavoritesBar}
                 onSelectTool={setActiveTool}
-                onHideFavoritesBar={() => setShowFavoritesBar(false)}
+                onHideFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: false })}
                 zoomTrigger={selectedPaneIdx === idx ? zoomTrigger : 0}
                 resetViewTrigger={selectedPaneIdx === idx ? resetViewTrigger : 0}
                 replayLimit={replayActive && selectedPaneIdx === idx ? replayLimit : null}
