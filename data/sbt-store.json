@@ -3134,7 +3134,58 @@
           "createdAt": "2026-12-09T16:20:11.846Z"
         }
       ],
-      "positions": [],
+      "positions": [
+        {
+          "id": "pos_1796836563800_zg2",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "entryPrice": 3783.45,
+          "stopLoss": 3798.67,
+          "takeProfit": 3753.01,
+          "lotSize": 0.2,
+          "status": "CLOSED",
+          "openedAt": "2026-12-09T17:16:03.800Z",
+          "notes": "Test Resistance Short",
+          "closePrice": 3783.85,
+          "closedAt": "2026-12-09T17:16:25.438Z"
+        },
+        {
+          "id": "pos_1796836560062_gro",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3783.87,
+          "stopLoss": 3768.93,
+          "takeProfit": 3829.45,
+          "lotSize": 0.5,
+          "status": "OPEN",
+          "openedAt": "2026-12-09T17:16:00.062Z",
+          "notes": "Test Breakout Buy Chart"
+        },
+        {
+          "id": "pos_1796836408209_kdo",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "entryPrice": 3782.99,
+          "stopLoss": 3798.02,
+          "takeProfit": 3752.63,
+          "lotSize": 0.2,
+          "status": "OPEN",
+          "openedAt": "2026-12-09T17:13:28.209Z",
+          "notes": "Test Resistance Short"
+        },
+        {
+          "id": "pos_1796836404818_9od",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3783.47,
+          "stopLoss": 3768.29,
+          "takeProfit": 3828.81,
+          "lotSize": 0.5,
+          "status": "OPEN",
+          "openedAt": "2026-12-09T17:13:24.818Z",
+          "notes": "Test Breakout Buy Chart"
+        }
+      ],
       "alerts": [
         {
           "id": "alert_1796653343460",
@@ -3168,6 +3219,86 @@
         }
       ],
       "notifications": [
+        {
+          "title": "Posisi XAUUSD SHORT Ditutup",
+          "body": "Exit @ 3783.85 (-$8)",
+          "severity": "warning",
+          "id": "notif_1796836585562_icq1",
+          "createdAt": "2026-12-09T17:16:25.562Z",
+          "read": false
+        },
+        {
+          "title": "SL / TP Diperbarui: XAUUSD",
+          "body": "SL 3798.67 · TP 3753.01",
+          "severity": "info",
+          "id": "notif_1796836584373_cgd9",
+          "createdAt": "2026-12-09T17:16:24.373Z",
+          "read": false
+        },
+        {
+          "title": "Entry SHORT XAUUSD Tercatat",
+          "body": "0.2 lot @ 3783.45 (SL 3798.67 · TP 3753.27)",
+          "severity": "success",
+          "id": "notif_1796836563832_boa2",
+          "createdAt": "2026-12-09T17:16:03.832Z",
+          "read": false
+        },
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.5 lot @ 3783.87 (SL 3768.93 · TP 3829.45)",
+          "severity": "success",
+          "id": "notif_1796836560209_imq6",
+          "createdAt": "2026-12-09T17:16:00.209Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836553057_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.84 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:15:53.057Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836553057_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.84 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:15:53.057Z",
+          "read": false
+        },
+        {
+          "title": "Entry SHORT XAUUSD Tercatat",
+          "body": "0.2 lot @ 3782.99 (SL 3798.02 · TP 3752.63)",
+          "severity": "success",
+          "id": "notif_1796836408382_tbvr",
+          "createdAt": "2026-12-09T17:13:28.382Z",
+          "read": false
+        },
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.5 lot @ 3783.47 (SL 3768.29 · TP 3828.81)",
+          "severity": "success",
+          "id": "notif_1796836404929_l42n",
+          "createdAt": "2026-12-09T17:13:24.929Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836398227_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.01 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:13:18.227Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836398227_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.01 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:13:18.227Z",
+          "read": false
+        },
         {
           "title": "Alert Created: XAUUSD",
           "body": "E2E Gold breakout alert",

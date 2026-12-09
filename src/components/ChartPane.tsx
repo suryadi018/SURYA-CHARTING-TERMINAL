@@ -23,6 +23,7 @@ import {
   Palette,
   Settings2,
   Trash2,
+  TrendingUp,
   X,
   ZoomIn,
   ZoomOut,
@@ -86,6 +87,7 @@ import {
   type ScreenPoint,
   type TimeframeViewportSnapshot,
 } from '../lib/drawingUtils';
+import { calculatePositionPnL } from '../lib/analytics';
 import { getInstrument } from '../lib/instruments';
 import {
   buildForwardedWheelInit,
@@ -95,6 +97,7 @@ import {
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
 import { ChartContextMenu } from './ChartContextMenu';
+import { ChartTradeTicket } from './ChartTradeTicket';
 import { DrawingFloatingToolbar } from './DrawingFloatingToolbar';
 import { DrawingSettingsModal } from './DrawingSettingsModal';
 import { DrawingSvgRenderer } from './DrawingSvgRenderer';
@@ -109,6 +112,7 @@ import type {
   IndicatorConfig,
   MagnetMode,
   OHLCVBar,
+  PortfolioPosition,
   Timeframe,
 } from '../types/terminal';
 
@@ -213,7 +217,16 @@ export function ChartPane({
   compact = false,
   height = 540,
 }: ChartPaneProps) {
-  const { quotes, drawings, saveDrawings, apiFetch, chartAppearance } = useTerminal();
+  const {
+    quotes,
+    drawings,
+    saveDrawings,
+    positions,
+    savePositions,
+    pushNotification,
+    apiFetch,
+    chartAppearance,
+  } = useTerminal();
   const inst = getInstrument(pane.symbol);
   const liveQuote = quotes[pane.symbol];
 
@@ -262,6 +275,21 @@ export function ChartPane({
     priceAtCursor: number;
     drawing: DrawingObject | null;
   } | null>(null);
+  const [tradeTicket, setTradeTicket] = useState<{
+    open: boolean;
+    side: 'LONG' | 'SHORT';
+    initialEntryPrice?: number;
+    initialStopLoss?: number;
+    initialTakeProfit?: number;
+    editingPosition?: PortfolioPosition | null;
+  } | null>(null);
+  const [draggingPositionLine, setDraggingPositionLine] = useState<{
+    positionId: string;
+    field: 'stopLoss' | 'takeProfit';
+    price: number;
+  } | null>(null);
+  const draggingPositionLineRef = useRef(draggingPositionLine);
+  draggingPositionLineRef.current = draggingPositionLine;
 
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -1519,7 +1547,10 @@ export function ChartPane({
     setPointerPx({ x: e.clientX - rect.left, y: e.clientY - rect.top });
 
     // Safety guard: if user released mouse outside viewport, clear stuck drag/brush/press state immediately
-    if ((e.buttons & 1) === 0 && (dragState || isBrushing || drawPressRef.current)) {
+    if ((e.buttons & 1) === 0 && (dragState || isBrushing || drawPressRef.current || draggingPositionLineRef.current)) {
+      if (draggingPositionLineRef.current) {
+        setDraggingPositionLine(null);
+      }
       if (dragState) {
         setDragState(null);
         pointerDownPxRef.current = null;
@@ -1534,6 +1565,32 @@ export function ChartPane({
         setPendingPoints([]);
         setHoverPoint(null);
       }
+    }
+
+    if (draggingPositionLineRef.current && (e.buttons & 1) === 1 && mainSeriesRef.current) {
+      const activeDrag = draggingPositionLineRef.current;
+      const targetPos = positions.find((p) => p.id === activeDrag.positionId);
+      const y = Math.max(1, Math.min(Math.max(2, rect.height - 1), e.clientY - rect.top));
+      const priceRaw = mainSeriesRef.current.coordinateToPrice(y);
+      if (targetPos && priceRaw !== null && Number.isFinite(Number(priceRaw))) {
+        let nextPrice = Number(Number(priceRaw).toFixed(inst.decimals));
+        const minStep = inst.pipSize;
+        if (targetPos.side === 'LONG') {
+          if (activeDrag.field === 'stopLoss') {
+            nextPrice = Math.min(Number((targetPos.entryPrice - minStep).toFixed(inst.decimals)), Math.max(minStep, nextPrice));
+          } else {
+            nextPrice = Math.max(Number((targetPos.entryPrice + minStep).toFixed(inst.decimals)), nextPrice);
+          }
+        } else {
+          if (activeDrag.field === 'stopLoss') {
+            nextPrice = Math.max(Number((targetPos.entryPrice + minStep).toFixed(inst.decimals)), nextPrice);
+          } else {
+            nextPrice = Math.min(Number((targetPos.entryPrice - minStep).toFixed(inst.decimals)), Math.max(minStep, nextPrice));
+          }
+        }
+        setDraggingPositionLine({ ...activeDrag, price: Number(nextPrice.toFixed(inst.decimals)) });
+      }
+      return;
     }
 
     // Shift-constrain when dragging handle or placing 2nd point of a multi-point tool
@@ -1644,6 +1701,19 @@ export function ChartPane({
   };
 
   const handleViewportMouseUp = (e?: React.MouseEvent | MouseEvent) => {
+    if (draggingPositionLineRef.current) {
+      const done = draggingPositionLineRef.current;
+      setDraggingPositionLine(null);
+      const targetPos = positions.find((p) => p.id === done.positionId);
+      if (targetPos && targetPos[done.field] !== done.price) {
+        const updatedPositions = positions.map((p) =>
+          p.id === done.positionId ? { ...p, [done.field]: done.price } : p
+        );
+        void savePositions(updatedPositions);
+      }
+      return;
+    }
+
     if (dragState) {
       if (e && mainContainerRef.current) {
         const rect = mainContainerRef.current.getBoundingClientRect();
@@ -1698,12 +1768,13 @@ export function ChartPane({
   latestMouseUpRef.current = handleViewportMouseUp;
   useEffect(() => {
     const onWinMouseUp = (ev: MouseEvent) => {
-      if (dragState || isBrushing || drawPressRef.current) {
+      if (dragState || isBrushing || drawPressRef.current || draggingPositionLineRef.current) {
         latestMouseUpRef.current(ev);
       }
     };
     const onWinBlur = () => {
-      if (dragState || isBrushing || drawPressRef.current) {
+      if (dragState || isBrushing || drawPressRef.current || draggingPositionLineRef.current) {
+        setDraggingPositionLine(null);
         setDragState(null);
         setIsBrushing(false);
         setBrushPoints([]);
@@ -1718,7 +1789,7 @@ export function ChartPane({
       window.removeEventListener('mouseup', onWinMouseUp);
       window.removeEventListener('blur', onWinBlur);
     };
-  }, [dragState, isBrushing]);
+  }, [dragState, isBrushing, draggingPositionLine]);
 
   const handleSvgMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
@@ -2000,6 +2071,70 @@ export function ChartPane({
     [drawings, pane.symbol, pane.timeframe, drawingsHidden]
   );
 
+  const openSymbolPositions = useMemo(
+    () => positions.filter((p) => p.symbol === pane.symbol && p.status === 'OPEN'),
+    [positions, pane.symbol]
+  );
+
+  const handleOpenNewOrderFromChart = async (order: {
+    symbol: string;
+    side: 'LONG' | 'SHORT';
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    lotSize: number;
+    notes?: string;
+  }) => {
+    const newPos: PortfolioPosition = {
+      id: `pos_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      symbol: order.symbol,
+      side: order.side,
+      entryPrice: order.entryPrice,
+      stopLoss: order.stopLoss,
+      takeProfit: order.takeProfit,
+      lotSize: order.lotSize,
+      status: 'OPEN',
+      openedAt: new Date().toISOString(),
+      notes: order.notes,
+    };
+    await savePositions([newPos, ...positions]);
+    pushNotification({
+      title: `Entry ${order.side} ${order.symbol} Tercatat`,
+      body: `${order.lotSize} lot @ ${order.entryPrice.toFixed(inst.decimals)} (SL ${order.stopLoss.toFixed(inst.decimals)} · TP ${order.takeProfit.toFixed(inst.decimals)})`,
+      severity: 'success',
+    });
+  };
+
+  const handleSavePositionSlTp = async (
+    positionId: string,
+    patch: { stopLoss: number; takeProfit: number; lotSize: number; notes?: string }
+  ) => {
+    const next = positions.map((p) => (p.id === positionId ? { ...p, ...patch } : p));
+    await savePositions(next);
+    pushNotification({
+      title: `SL / TP Diperbarui: ${pane.symbol}`,
+      body: `SL ${patch.stopLoss.toFixed(inst.decimals)} · TP ${patch.takeProfit.toFixed(inst.decimals)}`,
+      severity: 'info',
+    });
+  };
+
+  const handleClosePositionFromChart = async (pos: PortfolioPosition) => {
+    const closePrice = Number((displayPrice || pos.entryPrice).toFixed(inst.decimals));
+    const pnl = calculatePositionPnL(pos, closePrice);
+    const next = positions.map((p) =>
+      p.id === pos.id
+        ? { ...p, status: 'CLOSED' as const, closePrice, closedAt: new Date().toISOString() }
+        : p
+    );
+    await savePositions(next);
+    const sign = pnl >= 0 ? '+' : '-';
+    pushNotification({
+      title: `Posisi ${pos.symbol} ${pos.side} Ditutup`,
+      body: `Exit @ ${closePrice.toFixed(inst.decimals)} (${sign}$${Math.abs(pnl).toLocaleString()})`,
+      severity: pnl >= 0 ? 'success' : 'warning',
+    });
+  };
+
   const selectedDrawing = useMemo(
     () => symbolDrawings.find((d) => d.id === selectedDrawingId) || null,
     [symbolDrawings, selectedDrawingId]
@@ -2233,6 +2368,22 @@ export function ChartPane({
               <span className="hidden sm:inline">Colors</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() =>
+              setTradeTicket({
+                open: true,
+                side: 'LONG',
+              })
+            }
+            aria-label={`Open Order Entry ${pane.symbol}`}
+            title="Buka Posisi LONG / SHORT & Atur SL/TP"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/50 text-emerald-300 rounded transition-colors whitespace-nowrap shrink-0"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Order</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -2385,6 +2536,25 @@ export function ChartPane({
             >
               Edit
             </button>
+            {(selectedDrawing.type === 'long_position' || selectedDrawing.type === 'short_position') &&
+              selectedDrawing.points.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTradeTicket({
+                      open: true,
+                      side: selectedDrawing.type === 'long_position' ? 'LONG' : 'SHORT',
+                      initialEntryPrice: selectedDrawing.points[0].price,
+                      initialTakeProfit: selectedDrawing.points[1].price,
+                      initialStopLoss: selectedDrawing.points[2].price,
+                    });
+                    setAnchorMenuPos(null);
+                  }}
+                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] cursor-pointer whitespace-nowrap"
+                >
+                  Catat Entry
+                </button>
+              )}
             <input
               type="color"
               aria-label="Ubah warna cepat"
@@ -2470,21 +2640,43 @@ export function ChartPane({
             </div>
           )}
 
-          {/* TradingView Bid / Spread / Ask Compact Box (matches video 00:00 top-left) */}
+          {/* TradingView Interactive Bid / Spread / Ask Quick Order Buttons */}
           {!compact && displayPrice > 0 && (
             <div
               className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums w-fit"
               onMouseDown={(e) => startPanForward(e, mainContainerRef.current)}
             >
-              <div className="px-2 py-0.5 rounded border border-rose-500/70 bg-rose-950/40 text-rose-300 font-semibold">
+              <button
+                type="button"
+                aria-label={`Open SELL SHORT ${pane.symbol}`}
+                onClick={() =>
+                  setTradeTicket({
+                    open: true,
+                    side: 'SHORT',
+                  })
+                }
+                title="Klik untuk Open SELL (SHORT) & Atur SL/TP"
+                className="px-2 py-0.5 rounded border border-rose-500/80 bg-rose-950/60 hover:bg-rose-900/80 text-rose-200 font-semibold transition-colors cursor-pointer"
+              >
                 {bidPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-rose-400">SELL</span>
-              </div>
+              </button>
               <span className="text-slate-400 text-[10px]">{spreadPips.toFixed(inst.decimals)}</span>
-              <div className="px-2 py-0.5 rounded border border-blue-500/70 bg-blue-950/40 text-blue-300 font-semibold">
+              <button
+                type="button"
+                aria-label={`Open BUY LONG ${pane.symbol}`}
+                onClick={() =>
+                  setTradeTicket({
+                    open: true,
+                    side: 'LONG',
+                  })
+                }
+                title="Klik untuk Open BUY (LONG) & Atur SL/TP"
+                className="px-2 py-0.5 rounded border border-blue-500/80 bg-blue-950/60 hover:bg-blue-900/80 text-blue-200 font-semibold transition-colors cursor-pointer"
+              >
                 {askPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-blue-400">BUY</span>
-              </div>
+              </button>
             </div>
           )}
 
@@ -2728,6 +2920,102 @@ export function ChartPane({
             </g>
           )}
 
+          {/* Live Open Portfolio Positions: Lines + Draggable SL/TP Handles */}
+          {openSymbolPositions.map((pos) => {
+            const entryY = projectPrice(pos.entryPrice);
+            const effectiveSl =
+              draggingPositionLine?.positionId === pos.id && draggingPositionLine.field === 'stopLoss'
+                ? draggingPositionLine.price
+                : pos.stopLoss;
+            const effectiveTp =
+              draggingPositionLine?.positionId === pos.id && draggingPositionLine.field === 'takeProfit'
+                ? draggingPositionLine.price
+                : pos.takeProfit;
+            const slY = effectiveSl > 0 ? projectPrice(effectiveSl) : null;
+            const tpY = effectiveTp > 0 ? projectPrice(effectiveTp) : null;
+            const slUsd = effectiveSl > 0 ? calculatePositionPnL(pos, effectiveSl) : 0;
+            const tpUsd = effectiveTp > 0 ? calculatePositionPnL(pos, effectiveTp) : 0;
+            const lineRight = Math.max(120, canvasDims.width - 74);
+            const tagX = Math.max(12, lineRight - 430);
+
+            return (
+              <g key={pos.id} className="pointer-events-none">
+                {tpY !== null && tpY >= 4 && tpY <= canvasDims.height - 4 && (
+                  <g>
+                    <line
+                      x1={0}
+                      y1={tpY}
+                      x2={lineRight}
+                      y2={tpY}
+                      stroke="#10B981"
+                      strokeWidth={1.3}
+                      strokeDasharray="5 3"
+                    />
+                    <g
+                      transform={`translate(${tagX}, ${Math.max(46, Math.min(canvasDims.height - 24, tpY - 10))})`}
+                      className="pointer-events-auto cursor-ns-resize"
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        setDraggingPositionLine({
+                          positionId: pos.id,
+                          field: 'takeProfit',
+                          price: effectiveTp,
+                        });
+                      }}
+                    >
+                      <rect width={186} height={20} rx={3} fill="#065F46" stroke="#10B981" strokeWidth={1} />
+                      <text x={93} y={13.5} textAnchor="middle" fill="#ECFDF5" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono">
+                        TP {effectiveTp.toFixed(inst.decimals)} (+${Math.abs(tpUsd).toFixed(0)}) ⇅
+                      </text>
+                    </g>
+                  </g>
+                )}
+
+                {slY !== null && slY >= 4 && slY <= canvasDims.height - 4 && (
+                  <g>
+                    <line
+                      x1={0}
+                      y1={slY}
+                      x2={lineRight}
+                      y2={slY}
+                      stroke="#F43F5E"
+                      strokeWidth={1.3}
+                      strokeDasharray="5 3"
+                    />
+                    <g
+                      transform={`translate(${tagX}, ${Math.max(46, Math.min(canvasDims.height - 24, slY - 10))})`}
+                      className="pointer-events-auto cursor-ns-resize"
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        setDraggingPositionLine({
+                          positionId: pos.id,
+                          field: 'stopLoss',
+                          price: effectiveSl,
+                        });
+                      }}
+                    >
+                      <rect width={186} height={20} rx={3} fill="#881337" stroke="#F43F5E" strokeWidth={1} />
+                      <text x={93} y={13.5} textAnchor="middle" fill="#FFF1F2" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono">
+                        SL {effectiveSl.toFixed(inst.decimals)} (-${Math.abs(slUsd).toFixed(0)}) ⇅
+                      </text>
+                    </g>
+                  </g>
+                )}
+
+                {entryY !== null && entryY >= 4 && entryY <= canvasDims.height - 4 && (
+                  <line
+                    x1={0}
+                    y1={entryY}
+                    x2={lineRight}
+                    y2={entryY}
+                    stroke={pos.side === 'LONG' ? '#2962FF' : '#F59E0B'}
+                    strokeWidth={1.6}
+                  />
+                )}
+              </g>
+            );
+          })}
+
           {/* User Drawing Objects */}
           {symbolDrawings.map((d) => {
             const interactive = isCursorMode(activeTool) || activeTool === 'eraser';
@@ -2767,6 +3055,78 @@ export function ChartPane({
             );
           })}
         </svg>
+
+        {/* HTML Overlay HUD for Open Positions (collision-free vertical spacing & accessible buttons) */}
+        {(() => {
+          const usedTops: number[] = [];
+          return openSymbolPositions.map((pos) => {
+            const rawY = projectPrice(pos.entryPrice);
+            if (rawY === null || rawY < 4 || rawY > canvasDims.height - 4) return null;
+            let hudTop = Math.max(46, Math.min(canvasDims.height - 32, rawY - 12));
+            while (usedTops.some((y) => Math.abs(y - hudTop) < 26) && hudTop + 26 <= canvasDims.height - 28) {
+              hudTop += 26;
+            }
+            usedTops.push(hudTop);
+            const livePnl = calculatePositionPnL(pos, displayPrice || pos.entryPrice);
+            return (
+              <div
+                key={`hud-${pos.id}`}
+                style={{ top: `${hudTop}px`, right: '78px' }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto absolute z-30 inline-flex items-center gap-1.5 bg-[#131722]/95 border border-slate-600 rounded px-2 py-0.5 text-[10px] font-mono shadow-lg"
+              >
+                <span className={pos.side === 'LONG' ? 'text-blue-400 font-bold' : 'text-amber-400 font-bold'}>
+                  {pos.side} {pos.lotSize}
+                </span>
+                <span className={livePnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {livePnl >= 0 ? '+' : '-'}${Math.abs(livePnl).toFixed(2)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Atur SL/TP ${pos.symbol} ${pos.side}`}
+                  onClick={() =>
+                    setTradeTicket({
+                      open: true,
+                      side: pos.side,
+                      editingPosition: pos,
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-100"
+                  title="Atur SL / TP"
+                >
+                  SL/TP
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Tutup posisi ${pos.symbol} ${pos.side}`}
+                  onClick={() => void handleClosePositionFromChart(pos)}
+                  className="px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white"
+                  title="Tutup posisi di harga market"
+                >
+                  Close
+                </button>
+              </div>
+            );
+          });
+        })()}
+
+        {/* Interactive Chart Order Entry & SL/TP Ticket */}
+        <ChartTradeTicket
+          open={Boolean(tradeTicket?.open)}
+          symbol={pane.symbol}
+          bidPrice={bidPrice}
+          askPrice={askPrice}
+          initialSide={tradeTicket?.side}
+          initialEntryPrice={tradeTicket?.initialEntryPrice}
+          initialStopLoss={tradeTicket?.initialStopLoss}
+          initialTakeProfit={tradeTicket?.initialTakeProfit}
+          editingPosition={tradeTicket?.editingPosition}
+          onClose={() => setTradeTicket(null)}
+          onSubmitNewOrder={handleOpenNewOrderFromChart}
+          onSaveEditPosition={handleSavePositionSlTp}
+          onClosePositionNow={handleClosePositionFromChart}
+        />
 
         {/* Inline Promptless Text / Callout Input Overlay */}
         {inlineTextPrompt && (
@@ -2989,6 +3349,13 @@ export function ChartPane({
             setScaleMode('normal');
           }}
           onAddAlertAtPrice={(price) => onQuickAlert(pane.symbol, price)}
+          onOpenOrderAtPrice={(side, price) =>
+            setTradeTicket({
+              open: true,
+              side,
+              initialEntryPrice: price,
+            })
+          }
           onOpenObjectTree={() => onOpenObjectTree?.()}
           onOpenChartColors={onOpenColors}
           onRemoveAllDrawings={() => {

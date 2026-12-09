@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Settings,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Unlock,
 } from 'lucide-react';
 import { getToolDisplayName } from '../lib/drawingUtils';
@@ -35,6 +37,7 @@ interface ChartContextMenuProps {
   onAddAlertAtPrice: (price: number) => void;
   onOpenObjectTree: () => void;
   onOpenChartColors?: () => void;
+  onOpenOrderAtPrice?: (side: 'LONG' | 'SHORT', price: number) => void;
   onRemoveAllDrawings: () => void;
 }
 
@@ -57,6 +60,7 @@ export function ChartContextMenu({
   onAddAlertAtPrice,
   onOpenObjectTree,
   onOpenChartColors,
+  onOpenOrderAtPrice,
   onRemoveAllDrawings,
 }: ChartContextMenuProps) {
   useEffect(() => {
@@ -198,6 +202,43 @@ export function ChartContextMenu({
         </>
       ) : (
         <>
+          {onOpenOrderAtPrice && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenOrderAtPrice('LONG', priceAtCursor);
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <span className="flex items-center gap-2 truncate text-emerald-300">
+                  <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Open BUY (LONG) @ {priceAtCursor.toFixed(decimals)}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenOrderAtPrice('SHORT', priceAtCursor);
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <span className="flex items-center gap-2 truncate text-rose-300">
+                  <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Open SELL (SHORT) @ {priceAtCursor.toFixed(decimals)}
+                  </span>
+                </span>
+              </button>
+              <div className="h-px bg-slate-700/70 my-1" />
+            </>
+          )}
           <button
             type="button"
             role="menuitem"

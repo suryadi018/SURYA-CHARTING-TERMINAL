@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Cloud, History, Plus, Trash2 } from 'lucide-react';
+import { CalendarCheck2, CheckCircle2, Cloud, History, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
+  calculateDailyPortfolioRecap,
   calculatePortfolioSummary,
   calculatePositionPnL,
   calculateRiskReward,
+  computeDefaultOrderLevels,
   formatDateInZone,
+  validateTradeOrder,
 } from '../lib/analytics';
 import { INSTRUMENTS, getInstrument } from '../lib/instruments';
 import { useTerminal } from '../context/TerminalContext';
@@ -32,10 +35,19 @@ export function PortfolioView() {
   const [lotSize, setLotSize] = useState('0.2');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [editingPosId, setEditingPosId] = useState<string | null>(null);
+  const [editSl, setEditSl] = useState('');
+  const [editTp, setEditTp] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
   const summary = useMemo(
     () => calculatePortfolioSummary(positions, quotes, 100000),
     [positions, quotes]
+  );
+
+  const dailyRecap = useMemo(
+    () => calculateDailyPortfolioRecap(positions, quotes, timezone),
+    [positions, quotes, timezone]
   );
 
   const previewRR = calculateRiskReward(
@@ -53,8 +65,15 @@ export function PortfolioView() {
     const tp = Number(takeProfit);
     const lot = Number(lotSize);
 
-    if (!entry || !sl || !tp || !lot || lot <= 0) {
-      setFormError('Entry, Stop Loss, Take Profit, and positive Lot Size are required.');
+    const validationErr = validateTradeOrder({
+      side,
+      entryPrice: entry,
+      stopLoss: sl,
+      takeProfit: tp,
+      lotSize: lot,
+    });
+    if (validationErr) {
+      setFormError(validationErr);
       return;
     }
 
@@ -84,7 +103,48 @@ export function PortfolioView() {
     await savePositions(next);
   };
 
+  const handleStartEditSlTp = (pos: PortfolioPosition) => {
+    const dec = getInstrument(pos.symbol).decimals;
+    setEditingPosId(pos.id);
+    setEditSl(pos.stopLoss.toFixed(dec));
+    setEditTp(pos.takeProfit.toFixed(dec));
+    setEditError(null);
+  };
+
+  const handleSaveInlineSlTp = async (pos: PortfolioPosition) => {
+    const sl = Number(editSl);
+    const tp = Number(editTp);
+    const validationErr = validateTradeOrder({
+      side: pos.side,
+      entryPrice: pos.entryPrice,
+      stopLoss: sl,
+      takeProfit: tp,
+      lotSize: pos.lotSize,
+    });
+    if (validationErr) {
+      setEditError(validationErr);
+      return;
+    }
+    const dec = getInstrument(pos.symbol).decimals;
+    const next = positions.map((p) =>
+      p.id === pos.id
+        ? {
+            ...p,
+            stopLoss: Number(sl.toFixed(dec)),
+            takeProfit: Number(tp.toFixed(dec)),
+          }
+        : p
+    );
+    await savePositions(next);
+    setEditingPosId(null);
+    setEditError(null);
+  };
+
   const handleDelete = async (id: string) => {
+    if (editingPosId === id) {
+      setEditingPosId(null);
+      setEditError(null);
+    }
     await savePositions(positions.filter((p) => p.id !== id));
   };
 
@@ -113,6 +173,116 @@ export function PortfolioView() {
           Track open exposure, Stop Loss / Take Profit R:R ratios, Win Rate, and live Equity Curve
         </p>
       </div>
+
+      {/* Automatic Today's Profit / Loss Recap */}
+      <section
+        data-testid="daily-recap-card"
+        className="bg-[#0D131F] border border-slate-800/90 rounded-lg p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CalendarCheck2 className="w-4 h-4 text-amber-400" />
+            <div>
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Rekap Hari Ini (Otomatis)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Tanggal {dailyRecap.dateLabel} · Zona waktu {timezone} · Terupdate otomatis dari entry &amp; close
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold border ${
+              dailyRecap.status === 'PROFIT'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : dailyRecap.status === 'LOSS'
+                ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                : 'bg-slate-800/80 text-slate-300 border-slate-700'
+            }`}
+          >
+            {dailyRecap.status === 'PROFIT'
+              ? 'PROFIT HARI INI'
+              : dailyRecap.status === 'LOSS'
+              ? 'LOSS HARI INI'
+              : 'IMPAS HARI INI'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5 font-mono tabular-nums">
+          <div className="bg-[#090E18] border border-slate-800/90 rounded-lg p-3">
+            <div className="font-sans text-[11px] text-slate-400">Total Profit / Loss Hari Ini</div>
+            <div
+              data-testid="daily-recap-net"
+              className={`mt-1 text-lg font-bold ${
+                dailyRecap.todayNetPnL > 0
+                  ? 'text-emerald-400'
+                  : dailyRecap.todayNetPnL < 0
+                  ? 'text-rose-400'
+                  : 'text-slate-200'
+              }`}
+            >
+              {dailyRecap.todayNetPnL > 0 ? '+' : dailyRecap.todayNetPnL < 0 ? '-' : ''}$
+              {Math.abs(dailyRecap.todayNetPnL).toLocaleString()}
+            </div>
+            <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+              Realized + Floating Open
+            </div>
+          </div>
+
+          <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-3">
+            <div className="font-sans text-[11px] text-slate-400">Realized Hari Ini</div>
+            <div
+              data-testid="daily-recap-realized"
+              className={`mt-1 text-base font-bold ${
+                dailyRecap.todayRealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {dailyRecap.todayRealizedPnL >= 0 ? '+' : '-'}$
+              {Math.abs(dailyRecap.todayRealizedPnL).toLocaleString()}
+            </div>
+            <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+              {dailyRecap.todayClosedCount} posisi ditutup hari ini
+            </div>
+          </div>
+
+          <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-3">
+            <div className="font-sans text-[11px] text-slate-400">Total Profit (Win)</div>
+            <div data-testid="daily-recap-profit" className="mt-1 text-base font-bold text-emerald-400">
+              +${dailyRecap.todayGrossProfit.toLocaleString()}
+            </div>
+            <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+              {dailyRecap.todayWins} Win hari ini
+            </div>
+          </div>
+
+          <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-3">
+            <div className="font-sans text-[11px] text-slate-400">Total Loss</div>
+            <div data-testid="daily-recap-loss" className="mt-1 text-base font-bold text-rose-400">
+              -${Math.abs(dailyRecap.todayGrossLoss).toLocaleString()}
+            </div>
+            <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+              {dailyRecap.todayLosses} Loss · WR {dailyRecap.todayWinRate}%
+            </div>
+          </div>
+
+          <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-3">
+            <div className="font-sans text-[11px] text-slate-400">Floating Open (MtM)</div>
+            <div
+              data-testid="daily-recap-floating"
+              className={`mt-1 text-base font-bold ${
+                dailyRecap.openFloatingPnL >= 0 ? 'text-cyan-300' : 'text-rose-400'
+              }`}
+            >
+              {dailyRecap.openFloatingPnL >= 0 ? '+' : '-'}$
+              {Math.abs(dailyRecap.openFloatingPnL).toLocaleString()}
+            </div>
+            <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+              {dailyRecap.todayOpenedCount} entry dibuka hari ini
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono tabular-nums">
@@ -178,9 +348,10 @@ export function PortfolioView() {
                   const live = quotes[sym]?.price;
                   if (live) {
                     const dec = getInstrument(sym).decimals;
+                    const def = computeDefaultOrderLevels(sym, side, live);
                     setEntryPrice(live.toFixed(dec));
-                    setStopLoss((live * 0.994).toFixed(dec));
-                    setTakeProfit((live * 1.012).toFixed(dec));
+                    setStopLoss(def.stopLoss.toFixed(dec));
+                    setTakeProfit(def.takeProfit.toFixed(dec));
                   }
                 }}
                 className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
@@ -197,7 +368,17 @@ export function PortfolioView() {
               <span className="text-slate-400">Direction</span>
               <select
                 value={side}
-                onChange={(e) => setSide(e.target.value as 'LONG' | 'SHORT')}
+                onChange={(e) => {
+                  const nextSide = e.target.value as 'LONG' | 'SHORT';
+                  setSide(nextSide);
+                  const entry = Number(entryPrice) || quotes[symbol]?.price || 0;
+                  if (entry > 0) {
+                    const dec = getInstrument(symbol).decimals;
+                    const def = computeDefaultOrderLevels(symbol, nextSide, entry);
+                    setStopLoss(def.stopLoss.toFixed(dec));
+                    setTakeProfit(def.takeProfit.toFixed(dec));
+                  }
+                }}
                 className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
               >
                 <option value="LONG">LONG (Buy)</option>
@@ -329,6 +510,7 @@ export function PortfolioView() {
                   const current = quotes[pos.symbol]?.price || pos.entryPrice;
                   const pnl = calculatePositionPnL(pos, current);
                   const rr = calculateRiskReward(pos.side, pos.entryPrice, pos.stopLoss, pos.takeProfit);
+                  const isEditingThis = editingPosId === pos.id;
                   return (
                     <tr key={pos.id} className="hover:bg-[#131B2B]/50">
                       <td className="py-2.5 px-3">
@@ -341,7 +523,36 @@ export function PortfolioView() {
                       <td className="py-2.5 px-3 text-right text-slate-200">{pos.lotSize}</td>
                       <td className="py-2.5 px-3 text-right text-slate-200">{pos.entryPrice.toFixed(inst.decimals)}</td>
                       <td className="py-2.5 px-3 text-right text-slate-400">
-                        {pos.stopLoss.toFixed(inst.decimals)} / {pos.takeProfit.toFixed(inst.decimals)}
+                        {isEditingThis ? (
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label={`Edit SL ${pos.symbol}`}
+                                value={editSl}
+                                onChange={(e) => setEditSl(e.target.value)}
+                                className="w-20 bg-[#131B2B] border border-rose-500/50 rounded px-1.5 py-0.5 text-right text-[11px] text-rose-300"
+                              />
+                              <span>/</span>
+                              <input
+                                type="number"
+                                step="any"
+                                aria-label={`Edit TP ${pos.symbol}`}
+                                value={editTp}
+                                onChange={(e) => setEditTp(e.target.value)}
+                                className="w-20 bg-[#131B2B] border border-emerald-500/50 rounded px-1.5 py-0.5 text-right text-[11px] text-emerald-300"
+                              />
+                            </div>
+                            {editError && (
+                              <span className="font-sans text-[10px] text-rose-400 max-w-[220px] whitespace-normal text-right">
+                                {editError}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          `${pos.stopLoss.toFixed(inst.decimals)} / ${pos.takeProfit.toFixed(inst.decimals)}`
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right text-slate-200">
                         {(pos.status === 'CLOSED' && pos.closePrice ? pos.closePrice : current).toFixed(inst.decimals)}
@@ -356,16 +567,50 @@ export function PortfolioView() {
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        {pos.status === 'OPEN' && (
-                          <button
-                            type="button"
-                            aria-label={`Close ${pos.symbol} position`}
-                            onClick={() => handleClosePosition(pos)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 rounded mr-1"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            Close
-                          </button>
+                        {pos.status === 'OPEN' && isEditingThis && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={`Save SL/TP ${pos.symbol}`}
+                              onClick={() => handleSaveInlineSlTp(pos)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans bg-amber-500 text-slate-950 font-semibold hover:bg-amber-400 rounded mr-1"
+                            >
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Cancel SL/TP ${pos.symbol}`}
+                              onClick={() => {
+                                setEditingPosId(null);
+                                setEditError(null);
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-200 mr-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {pos.status === 'OPEN' && !isEditingThis && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={`Edit SL/TP ${pos.symbol}`}
+                              onClick={() => handleStartEditSlTp(pos)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans bg-slate-800 text-slate-200 hover:bg-slate-700 rounded mr-1"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              SL/TP
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Close ${pos.symbol} position`}
+                              onClick={() => handleClosePosition(pos)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 rounded mr-1"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              Close
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"

@@ -238,3 +238,189 @@ export function getCountdownText(targetIso: string, nowMs = Date.now()): string 
   if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
   return `${mins}m ${secs}s`;
 }
+
+export function formatDayKeyInZone(isoDate: string, timeZone = 'Asia/Jakarta'): string {
+  try {
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  } catch {
+    return isoDate.slice(0, 10);
+  }
+}
+
+export interface DailyPortfolioRecap {
+  dateKey: string;
+  dateLabel: string;
+  todayRealizedPnL: number;
+  todayGrossProfit: number;
+  todayGrossLoss: number;
+  openFloatingPnL: number;
+  todayNetPnL: number;
+  todayOpenedCount: number;
+  todayClosedCount: number;
+  todayWins: number;
+  todayLosses: number;
+  todayWinRate: number;
+  status: 'PROFIT' | 'LOSS' | 'BREAKEVEN';
+}
+
+export function calculateDailyPortfolioRecap(
+  positions: PortfolioPosition[],
+  quotes: Record<string, MarketQuote>,
+  timeZone = 'Asia/Jakarta',
+  nowIso = new Date().toISOString()
+): DailyPortfolioRecap {
+  const dateKey = formatDayKeyInZone(nowIso, timeZone);
+  const dateLabel = formatDateInZone(nowIso, timeZone);
+
+  let todayRealizedPnL = 0;
+  let todayGrossProfit = 0;
+  let todayGrossLoss = 0;
+  let openFloatingPnL = 0;
+  let todayOpenedCount = 0;
+  let todayClosedCount = 0;
+  let todayWins = 0;
+  let todayLosses = 0;
+
+  for (const pos of positions) {
+    const openedDay = formatDayKeyInZone(pos.openedAt, timeZone);
+    if (openedDay === dateKey) {
+      todayOpenedCount += 1;
+    }
+
+    const current = quotes[pos.symbol]?.price ?? pos.entryPrice;
+    const pnl = calculatePositionPnL(pos, current);
+
+    if (pos.status === 'OPEN') {
+      openFloatingPnL += pnl;
+    } else {
+      const closedDay = formatDayKeyInZone(pos.closedAt || pos.openedAt, timeZone);
+      if (closedDay === dateKey) {
+        todayClosedCount += 1;
+        todayRealizedPnL += pnl;
+        if (pnl > 0) {
+          todayWins += 1;
+          todayGrossProfit += pnl;
+        } else if (pnl < 0) {
+          todayLosses += 1;
+          todayGrossLoss += pnl;
+        }
+      }
+    }
+  }
+
+  const realizedRounded = Number(todayRealizedPnL.toFixed(2));
+  const floatingRounded = Number(openFloatingPnL.toFixed(2));
+  const netRounded = Number((realizedRounded + floatingRounded).toFixed(2));
+  const status: DailyPortfolioRecap['status'] =
+    netRounded > 0 ? 'PROFIT' : netRounded < 0 ? 'LOSS' : 'BREAKEVEN';
+
+  return {
+    dateKey,
+    dateLabel,
+    todayRealizedPnL: realizedRounded,
+    todayGrossProfit: Number(todayGrossProfit.toFixed(2)),
+    todayGrossLoss: Number(todayGrossLoss.toFixed(2)),
+    openFloatingPnL: floatingRounded,
+    todayNetPnL: netRounded,
+    todayOpenedCount,
+    todayClosedCount,
+    todayWins,
+    todayLosses,
+    todayWinRate:
+      todayClosedCount > 0 ? Number(((todayWins / todayClosedCount) * 100).toFixed(1)) : 0,
+    status,
+  };
+}
+
+export function evaluatePositionSlTpTrigger(
+  pos: PortfolioPosition,
+  currentPrice: number
+): { reason: 'TP' | 'SL'; closePrice: number } | null {
+  if (pos.status !== 'OPEN' || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+    return null;
+  }
+  if (pos.id.startsWith('pos_demo_')) {
+    return null;
+  }
+  if (pos.side === 'LONG') {
+    if (pos.takeProfit > pos.entryPrice && currentPrice >= pos.takeProfit) {
+      return { reason: 'TP', closePrice: pos.takeProfit };
+    }
+    if (pos.stopLoss > 0 && pos.stopLoss < pos.entryPrice && currentPrice <= pos.stopLoss) {
+      return { reason: 'SL', closePrice: pos.stopLoss };
+    }
+  } else {
+    if (pos.takeProfit > 0 && pos.takeProfit < pos.entryPrice && currentPrice <= pos.takeProfit) {
+      return { reason: 'TP', closePrice: pos.takeProfit };
+    }
+    if (pos.stopLoss > pos.entryPrice && currentPrice >= pos.stopLoss) {
+      return { reason: 'SL', closePrice: pos.stopLoss };
+    }
+  }
+  return null;
+}
+
+export function computeDefaultOrderLevels(
+  symbol: string,
+  side: 'LONG' | 'SHORT',
+  entryPrice: number
+): { stopLoss: number; takeProfit: number } {
+  const inst = getInstrument(symbol);
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+    return { stopLoss: 0, takeProfit: 0 };
+  }
+  const riskDist = Math.max(entryPrice * 0.004, inst.pipSize * 20);
+  const rewardDist = riskDist * 2;
+  const sl = side === 'LONG' ? entryPrice - riskDist : entryPrice + riskDist;
+  const tp = side === 'LONG' ? entryPrice + rewardDist : Math.max(inst.pipSize, entryPrice - rewardDist);
+  return {
+    stopLoss: Number(Math.max(0, sl).toFixed(inst.decimals)),
+    takeProfit: Number(Math.max(0, tp).toFixed(inst.decimals)),
+  };
+}
+
+export function validateTradeOrder(input: {
+  side: 'LONG' | 'SHORT';
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  lotSize: number;
+}): string | null {
+  const { side, entryPrice, stopLoss, takeProfit, lotSize } = input;
+  if (!Number.isFinite(lotSize) || lotSize <= 0) {
+    return 'Lot Size harus lebih besar dari 0.';
+  }
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+    return 'Harga Entry harus lebih besar dari 0.';
+  }
+  if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
+    return 'Stop Loss (SL) harus diisi dengan angka positif.';
+  }
+  if (!Number.isFinite(takeProfit) || takeProfit <= 0) {
+    return 'Take Profit (TP) harus diisi dengan angka positif.';
+  }
+  if (side === 'LONG') {
+    if (stopLoss >= entryPrice) {
+      return 'Untuk posisi LONG (Buy), Stop Loss harus di bawah harga Entry.';
+    }
+    if (takeProfit <= entryPrice) {
+      return 'Untuk posisi LONG (Buy), Take Profit harus di atas harga Entry.';
+    }
+  } else {
+    if (stopLoss <= entryPrice) {
+      return 'Untuk posisi SHORT (Sell), Stop Loss harus di atas harga Entry.';
+    }
+    if (takeProfit >= entryPrice) {
+      return 'Untuk posisi SHORT (Sell), Take Profit harus di bawah harga Entry.';
+    }
+  }
+  return null;
+}
+

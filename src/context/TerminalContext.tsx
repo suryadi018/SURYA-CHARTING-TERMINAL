@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Unsubscribe } from 'firebase/firestore';
+import { calculatePositionPnL, evaluatePositionSlTpTrigger } from '../lib/analytics';
 import { DEFAULT_CHART_APPEARANCE } from '../lib/chartUtils';
 import { DEFAULT_FAVORITE_TOOLS, getToolDisplayName } from '../lib/drawingUtils';
 import { detectDeviceLabel, diffDrawingsForCloud } from '../lib/cloudSyncUtils';
@@ -985,6 +986,15 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         const old = prev.find((p) => p.id === n.id);
         return old && old.status === 'OPEN' && n.status === 'CLOSED';
       });
+      const editedSlTp = next.find((n) => {
+        const old = prev.find((p) => p.id === n.id);
+        return (
+          old &&
+          old.status === 'OPEN' &&
+          n.status === 'OPEN' &&
+          (old.stopLoss !== n.stopLoss || old.takeProfit !== n.takeProfit || old.lotSize !== n.lotSize)
+        );
+      });
       if (created) {
         logActivity({
           category: 'ENTRY',
@@ -993,11 +1003,20 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           symbol: created.symbol,
         });
       } else if (closed) {
+        const realized = calculatePositionPnL(closed, closed.closePrice ?? closed.entryPrice);
+        const sign = realized >= 0 ? '+' : '-';
         logActivity({
           category: 'ENTRY',
           action: `Close ${closed.side} ${closed.symbol}`,
-          detail: `Ditutup @ ${closed.closePrice ?? closed.entryPrice}`,
+          detail: `Ditutup @ ${closed.closePrice ?? closed.entryPrice} (${sign}$${Math.abs(realized).toLocaleString()})`,
           symbol: closed.symbol,
+        });
+      } else if (editedSlTp) {
+        logActivity({
+          category: 'ENTRY',
+          action: `Atur SL/TP ${editedSlTp.symbol}`,
+          detail: `${editedSlTp.lotSize} lot · SL ${editedSlTp.stopLoss} · TP ${editedSlTp.takeProfit}`,
+          symbol: editedSlTp.symbol,
         });
       }
 
@@ -1013,6 +1032,55 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     },
     [apiFetch, logActivity]
   );
+
+  // Automatic SL / TP execution watcher on live market ticks for user-opened positions
+  const autoClosingIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (quotesLoading) return;
+    const openPositions = positionsRef.current.filter((p) => p.status === 'OPEN');
+    if (openPositions.length === 0) return;
+
+    const triggeredUpdates = new Map<string, { reason: 'TP' | 'SL'; closePrice: number; pos: PortfolioPosition }>();
+    for (const pos of openPositions) {
+      if (autoClosingIdsRef.current.has(pos.id)) continue;
+      const q = quotes[pos.symbol];
+      if (!q?.price) continue;
+      const hit = evaluatePositionSlTpTrigger(pos, q.price);
+      if (hit) {
+        autoClosingIdsRef.current.add(pos.id);
+        triggeredUpdates.set(pos.id, { ...hit, pos });
+      }
+    }
+
+    if (triggeredUpdates.size === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const nextPositions = positionsRef.current.map((p) => {
+      const hit = triggeredUpdates.get(p.id);
+      if (!hit) return p;
+      return {
+        ...p,
+        status: 'CLOSED' as const,
+        closePrice: hit.closePrice,
+        closedAt: nowIso,
+      };
+    });
+
+    void savePositions(nextPositions);
+    for (const { reason, closePrice, pos } of triggeredUpdates.values()) {
+      const pnl = calculatePositionPnL({ ...pos, status: 'CLOSED', closePrice }, closePrice);
+      const sign = pnl >= 0 ? '+' : '-';
+      const notif: AppNotification = {
+        id: `notif_sltp_${Date.now()}_${pos.id}`,
+        title: `${reason} Hit: ${pos.symbol} ${pos.side}`,
+        body: `Ditutup otomatis @ ${closePrice} (${sign}$${Math.abs(pnl).toLocaleString()})`,
+        severity: reason === 'TP' ? 'success' : 'warning',
+        createdAt: nowIso,
+        read: false,
+      };
+      setNotifications((prev) => [notif, ...prev].slice(0, 100));
+    }
+  }, [quotes, quotesLoading, savePositions]);
 
   const saveChatThread = useCallback(async (thread: ChatThread) => {
     setChatThreads((prev) => {
