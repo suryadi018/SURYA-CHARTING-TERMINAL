@@ -87,6 +87,11 @@ import {
   type TimeframeViewportSnapshot,
 } from '../lib/drawingUtils';
 import { getInstrument } from '../lib/instruments';
+import {
+  buildForwardedWheelInit,
+  pickUnderlyingChartTarget,
+  shouldForwardWheelEvent,
+} from '../lib/chartInteraction';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
 import { ChartContextMenu } from './ChartContextMenu';
@@ -259,6 +264,8 @@ export function ChartPane({
   } | null>(null);
 
   const mainContainerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const oscWrapperRef = useRef<HTMLDivElement>(null);
   const oscContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
@@ -274,7 +281,18 @@ export function ChartPane({
     dragged: boolean;
   } | null>(null);
   const suppressNextSvgClickRef = useRef(false);
+  const suppressHudClickRef = useRef(false);
   const canvasDownPxRef = useRef<{ x: number; y: number } | null>(null);
+  const panForwardRef = useRef<{
+    startX: number;
+    startY: number;
+    screenX: number;
+    screenY: number;
+    button: number;
+    container: HTMLElement;
+    active: boolean;
+    onShortClick?: () => void;
+  } | null>(null);
   const barsRef = useRef<OHLCVBar[]>([]);
   barsRef.current = bars;
   const lastTimeframeViewRef = useRef<TimeframeViewportSnapshot | null>(null);
@@ -1050,6 +1068,165 @@ export function ChartPane({
     }
   }, [zoomTrigger]);
 
+  // Smooth mouse-wheel zoom forwarding over drawings, indicators, HUDs, and oscillator headers
+  useEffect(() => {
+    const pairs: Array<{ wrapper: HTMLElement | null; chartEl: HTMLElement | null }> = [
+      { wrapper: viewportRef.current, chartEl: mainContainerRef.current },
+      { wrapper: oscWrapperRef.current, chartEl: oscContainerRef.current },
+    ];
+    const cleanups: Array<() => void> = [];
+
+    for (const { wrapper, chartEl } of pairs) {
+      if (!wrapper || !chartEl) continue;
+      const onWheel = (e: WheelEvent) => {
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        const tag = targetEl?.tagName ?? '';
+        const isFormControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+        const insideChart = e.target instanceof Node && chartEl.contains(e.target);
+        if (!shouldForwardWheelEvent(insideChart, isFormControl)) return;
+
+        const underlying = pickUnderlyingChartTarget(
+          document.elementsFromPoint(e.clientX, e.clientY),
+          chartEl
+        );
+        if (!underlying) return;
+
+        e.preventDefault();
+        underlying.dispatchEvent(new WheelEvent('wheel', buildForwardedWheelInit(e)));
+      };
+      wrapper.addEventListener('wheel', onWheel, { passive: false });
+      cleanups.push(() => wrapper.removeEventListener('wheel', onWheel));
+    }
+
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [oscillatorIndicators.length, loading]);
+
+  const startPanForward = (
+    e: React.MouseEvent,
+    targetContainer: HTMLElement | null,
+    onShortClick?: () => void
+  ) => {
+    if (!targetContainer) return;
+    if (e.button !== 0 && e.button !== 1) return;
+    if (e.button === 1) e.preventDefault();
+    panForwardRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      screenX: e.screenX,
+      screenY: e.screenY,
+      button: e.button,
+      container: targetContainer,
+      active: false,
+      onShortClick,
+    };
+  };
+
+  useEffect(() => {
+    const onWinMouseMove = (ev: MouseEvent) => {
+      const pf = panForwardRef.current;
+      if (!pf || pf.active) return;
+      if (!hasExceededDragThreshold({ x: pf.startX, y: pf.startY }, { x: ev.clientX, y: ev.clientY }, 4)) {
+        return;
+      }
+      pf.active = true;
+      suppressHudClickRef.current = true;
+      suppressNextSvgClickRef.current = true;
+      canvasDownPxRef.current = null;
+      const underlying = pickUnderlyingChartTarget(
+        document.elementsFromPoint(pf.startX, pf.startY),
+        pf.container
+      );
+      if (!underlying) {
+        panForwardRef.current = null;
+        return;
+      }
+      underlying.dispatchEvent(
+        new MouseEvent('mousedown', {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          detail: 1,
+          button: 0,
+          buttons: 1,
+          clientX: pf.startX,
+          clientY: pf.startY,
+          screenX: pf.screenX,
+          screenY: pf.screenY,
+        })
+      );
+      document.documentElement.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          button: 0,
+          buttons: 1,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          screenX: ev.screenX,
+          screenY: ev.screenY,
+        })
+      );
+    };
+
+    const onWinMouseUp = (ev: MouseEvent) => {
+      const pf = panForwardRef.current;
+      if (!pf) return;
+      panForwardRef.current = null;
+      if (pf.active) {
+        if (pf.button !== 0) {
+          document.documentElement.dispatchEvent(
+            new MouseEvent('mouseup', {
+              bubbles: true,
+              cancelable: true,
+              view: window,
+              button: 0,
+              buttons: 0,
+              clientX: ev.clientX,
+              clientY: ev.clientY,
+              screenX: ev.screenX,
+              screenY: ev.screenY,
+            })
+          );
+        }
+        window.setTimeout(() => {
+          suppressHudClickRef.current = false;
+          suppressNextSvgClickRef.current = false;
+        }, 80);
+      } else {
+        suppressNextSvgClickRef.current = false;
+        pf.onShortClick?.();
+      }
+    };
+
+    const onWinBlur = () => {
+      if (panForwardRef.current?.active) {
+        document.documentElement.dispatchEvent(
+          new MouseEvent('mouseup', {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            button: 0,
+            buttons: 0,
+          })
+        );
+      }
+      panForwardRef.current = null;
+      suppressHudClickRef.current = false;
+    };
+
+    window.addEventListener('mousemove', onWinMouseMove);
+    window.addEventListener('mouseup', onWinMouseUp);
+    window.addEventListener('blur', onWinBlur);
+    return () => {
+      window.removeEventListener('mousemove', onWinMouseMove);
+      window.removeEventListener('mouseup', onWinMouseUp);
+      window.removeEventListener('blur', onWinBlur);
+    };
+  }, []);
+
   // 6. Build Oscillator Sub-Pane Chart
   useEffect(() => {
     const container = oscContainerRef.current;
@@ -1544,6 +1721,11 @@ export function ChartPane({
   }, [dragState, isBrushing]);
 
   const handleSvgMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      e.stopPropagation();
+      startPanForward(e, mainContainerRef.current);
+      return;
+    }
     if (e.button !== 0 || drawingsLocked || replaySelectMode) return;
     if (activeTool === 'brush' || activeTool === 'highlighter') {
       const pt = resolvePointerPoint(e.clientX, e.clientY, e.currentTarget, {
@@ -1672,6 +1854,10 @@ export function ChartPane({
   const handleDrawingBodyMouseDown = (drawing: DrawingObject, e: React.MouseEvent) => {
     if (e.button === 2) return; // handled by context menu
     e.stopPropagation();
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      startPanForward(e, mainContainerRef.current);
+      return;
+    }
     drawPressRef.current = null;
     setPendingPoints([]);
     setHoverPoint(null);
@@ -1685,6 +1871,15 @@ export function ChartPane({
     }
 
     if (!mainContainerRef.current) return;
+    if (drawingsLocked || drawing.locked) {
+      startPanForward(e, mainContainerRef.current, () => {
+        if (!mainContainerRef.current) return;
+        const rect = mainContainerRef.current.getBoundingClientRect();
+        setAnchorMenuPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        selectDrawing(drawing.id);
+      });
+      return;
+    }
     const rect = mainContainerRef.current.getBoundingClientRect();
     pointerDownPxRef.current = { x: e.clientX, y: e.clientY };
     hasMovedRef.current = false;
@@ -1717,7 +1912,6 @@ export function ChartPane({
     }
 
     selectDrawing(drawing.id);
-    if (drawingsLocked || drawing.locked) return;
     setDragState({
       drawingId: drawing.id,
       handleIndex: -1,
@@ -1728,6 +1922,10 @@ export function ChartPane({
 
   const handleDrawingBodyClick = (drawing: DrawingObject, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (suppressNextSvgClickRef.current) {
+      suppressNextSvgClickRef.current = false;
+      return;
+    }
     drawPressRef.current = null;
     if (activeTool === 'eraser') return;
     selectDrawing(drawing.id);
@@ -1739,9 +1937,17 @@ export function ChartPane({
 
   const handleDrawingHandleMouseDown = (drawing: DrawingObject, handleIndex: number, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      startPanForward(e, mainContainerRef.current);
+      return;
+    }
     drawPressRef.current = null;
+    if (!mainContainerRef.current) return;
+    if (drawingsLocked || drawing.locked) {
+      startPanForward(e, mainContainerRef.current, () => selectDrawing(drawing.id));
+      return;
+    }
     selectDrawing(drawing.id);
-    if (drawingsLocked || drawing.locked || !mainContainerRef.current) return;
     const pt = resolvePointerPoint(e.clientX, e.clientY, mainContainerRef.current);
     if (!pt) return;
     pointerDownPxRef.current = { x: e.clientX, y: e.clientY };
@@ -2108,6 +2314,7 @@ export function ChartPane({
 
       {/* Main Chart Viewport with TradingView Legend, Bid/Ask Box, Floating Toolbar, Favorites Bar, Dual Watermark & SVG Drawings */}
       <div
+        ref={viewportRef}
         className="relative w-full select-none"
         data-testid={`chart-canvas-${pane.symbol}`}
         onMouseMove={handleViewportMouseMove}
@@ -2239,7 +2446,16 @@ export function ChartPane({
               <span className="text-slate-400">L <strong style={{ color: chartAppearance.downColor }}>{latestBar.low.toFixed(inst.decimals)}</strong></span>
               <span className="text-slate-400">C <strong className="text-slate-100">{latestBar.close.toFixed(inst.decimals)}</strong></span>
               {pane.compareSymbol && (
-                <span className="pointer-events-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-950/70 border border-purple-500/50 text-purple-300 text-[10px]">
+                <span
+                  className="pointer-events-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-950/70 border border-purple-500/50 text-purple-300 text-[10px]"
+                  onMouseDown={(e) => startPanForward(e, mainContainerRef.current)}
+                  onClickCapture={(e) => {
+                    if (suppressHudClickRef.current) {
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }
+                  }}
+                >
                   vs {pane.compareSymbol}
                   <button
                     type="button"
@@ -2256,7 +2472,10 @@ export function ChartPane({
 
           {/* TradingView Bid / Spread / Ask Compact Box (matches video 00:00 top-left) */}
           {!compact && displayPrice > 0 && (
-            <div className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums w-fit">
+            <div
+              className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums w-fit"
+              onMouseDown={(e) => startPanForward(e, mainContainerRef.current)}
+            >
               <div className="px-2 py-0.5 rounded border border-rose-500/70 bg-rose-950/40 text-rose-300 font-semibold">
                 {bidPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-rose-400">SELL</span>
@@ -2270,7 +2489,16 @@ export function ChartPane({
           )}
 
           {pane.indicators.length > 0 && (
-            <div className="pointer-events-auto flex flex-col gap-1 items-start">
+            <div
+              className="pointer-events-auto flex flex-col gap-1 items-start"
+              onMouseDown={(e) => startPanForward(e, mainContainerRef.current)}
+              onClickCapture={(e) => {
+                if (suppressHudClickRef.current) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                }
+              }}
+            >
               {pane.indicators.map((ind) => (
                 <div
                   key={ind.instanceId}
@@ -2450,7 +2678,7 @@ export function ChartPane({
               const w = Math.max(24, Math.abs(p2.x - p1.x));
               const h = Math.max(4, Math.abs(p2.y - p1.y));
               return (
-                <g key={z.id}>
+                <g key={z.id} className="pointer-events-none">
                   <rect x={x} y={y} width={w} height={h} fill={z.color} stroke={z.kind.includes('BULL') ? chartAppearance.upColor : chartAppearance.downColor} strokeOpacity={0.5} strokeWidth={1} />
                   <text x={x + 4} y={y + 11} fill="#CBD5E1" fontSize="9" fontFamily="JetBrains Mono">
                     {z.label}
@@ -2484,6 +2712,8 @@ export function ChartPane({
                 isSelected={false}
                 isHovered={false}
                 isPreview={true}
+                activeTool={activeTool}
+                drawingsLocked={drawingsLocked}
                 inst={inst}
                 bars={activeBars}
                 canvasWidth={canvasDims.width}
@@ -2519,6 +2749,8 @@ export function ChartPane({
                   isSelected={selectedDrawingId === d.id}
                   isHovered={hoveredDrawingId === d.id}
                   isPreview={!interactive}
+                  activeTool={activeTool}
+                  drawingsLocked={drawingsLocked}
                   inst={inst}
                   bars={activeBars}
                   canvasWidth={canvasDims.width}
@@ -2679,8 +2911,22 @@ export function ChartPane({
 
       {/* Oscillator Sub-Pane */}
       {oscillatorIndicators.length > 0 && (
-        <div className="border-t border-slate-800/90" style={{ backgroundColor: chartAppearance.background }}>
-          <div className="px-3 py-1 text-[10px] font-mono text-slate-400 flex items-center justify-between">
+        <div
+          ref={oscWrapperRef}
+          className="border-t border-slate-800/90 select-none"
+          style={{ backgroundColor: chartAppearance.background }}
+        >
+          <div
+            data-testid="oscillator-header"
+            className="px-3 py-1 text-[10px] font-mono text-slate-400 flex items-center justify-between"
+            onMouseDown={(e) => startPanForward(e, oscContainerRef.current)}
+            onClickCapture={(e) => {
+              if (suppressHudClickRef.current) {
+                e.stopPropagation();
+                e.preventDefault();
+              }
+            }}
+          >
             <span>
               {oscillatorIndicators[0].name} ({Object.values(oscillatorIndicators[0].params).join(', ')})
             </span>

@@ -6,10 +6,12 @@ import {
   computeRangeStats,
   getCircleRadiusPx,
 } from '../lib/drawingUtils';
+import { shouldDrawingFillInterceptPointer } from '../lib/chartInteraction';
 import type {
   ChartAppearance,
   DrawingObject,
   DrawingPoint,
+  DrawingToolType,
   Instrument,
   OHLCVBar,
 } from '../types/terminal';
@@ -19,6 +21,8 @@ interface DrawingSvgRendererProps {
   isSelected: boolean;
   isHovered: boolean;
   isPreview?: boolean;
+  activeTool?: DrawingToolType;
+  drawingsLocked?: boolean;
   inst: Instrument;
   bars: OHLCVBar[];
   canvasWidth: number;
@@ -52,6 +56,8 @@ export function DrawingSvgRenderer({
   isSelected,
   isHovered,
   isPreview = false,
+  activeTool = 'cursor',
+  drawingsLocked = false,
   inst,
   bars,
   canvasWidth,
@@ -64,8 +70,18 @@ export function DrawingSvgRenderer({
   onDoubleClick,
 }: DrawingSvgRendererProps) {
   const previewOnly = isPreview || drawing.id === 'ghost-preview';
+  const isShapeLocked = Boolean(drawing.locked || drawingsLocked);
   const peAll: 'none' | 'all' = previewOnly ? 'none' : 'all';
   const peStroke: 'none' | 'stroke' = previewOnly ? 'none' : 'stroke';
+  const fillPe: 'none' | 'all' = shouldDrawingFillInterceptPointer(
+    drawing.type,
+    isSelected,
+    isShapeLocked,
+    activeTool,
+    previewOnly
+  )
+    ? 'all'
+    : 'none';
   const pts = drawing.points.map(projectPoint);
   const p0 = pts[0];
   const p1 = pts[1];
@@ -89,6 +105,7 @@ export function DrawingSvgRenderer({
           fill="#0F172A"
           stroke={isSelected ? '#2962FF' : '#94A3B8'}
           strokeWidth={2}
+          pointerEvents={peAll}
           className={drawing.locked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}
           onMouseDown={(e) => {
             e.stopPropagation();
@@ -138,9 +155,9 @@ export function DrawingSvgRenderer({
     return (
       <g {...wrapEvents} className="cursor-pointer">
         <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
+        <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
         {drawing.showPriceLabels !== false && (
-          <g transform={`translate(${Math.max(4, canvasWidth - 72)}, ${p0.y - 9})`}>
+          <g transform={`translate(${Math.max(4, canvasWidth - 72)}, ${p0.y - 9})`} pointerEvents={peAll}>
             <rect width={68} height={18} rx={2} fill={drawing.color} />
             <text x={34} y={12.5} textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono">
               {drawing.points[0].price.toFixed(inst.decimals)}
@@ -157,7 +174,7 @@ export function DrawingSvgRenderer({
     return (
       <g {...wrapEvents} className="cursor-pointer">
         <line x1={p0.x} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={p0.x} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
+        <line x1={p0.x} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
         {drawing.text && renderMidText(p0.x + 80, p0.y)}
         {renderHandles()}
       </g>
@@ -168,7 +185,7 @@ export function DrawingSvgRenderer({
     return (
       <g {...wrapEvents} className="cursor-pointer">
         <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
+        <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
         {drawing.text && renderMidText(p0.x + 8, 28)}
         {renderHandles()}
       </g>
@@ -180,8 +197,8 @@ export function DrawingSvgRenderer({
       <g {...wrapEvents} className="cursor-pointer">
         <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
         <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
-        <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
+        <line x1={0} y1={p0.y} x2={canvasWidth} y2={p0.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
+        <line x1={p0.x} y1={0} x2={p0.x} y2={canvasHeight} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
         {renderHandles()}
       </g>
     );
@@ -320,7 +337,7 @@ export function DrawingSvgRenderer({
     );
 
     return (
-      <g {...wrapEvents} className="cursor-move">
+      <g {...wrapEvents} className={fillPe === 'all' ? 'cursor-move' : 'cursor-pointer'}>
         <rect
           x={leftX}
           y={tpTop}
@@ -329,7 +346,7 @@ export function DrawingSvgRenderer({
           fill="rgba(8, 153, 129, 0.22)"
           stroke="#089981"
           strokeWidth={1}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
         />
         <rect
           x={leftX}
@@ -339,25 +356,46 @@ export function DrawingSvgRenderer({
           fill="rgba(242, 54, 69, 0.22)"
           stroke="#F23645"
           strokeWidth={1}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
         />
-        <line x1={leftX} y1={p0.y} x2={leftX + boxW} y2={p0.y} stroke="#787B86" strokeWidth={1.2} />
+        <rect
+          x={leftX}
+          y={tpTop}
+          width={boxW}
+          height={tpH}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={10}
+          pointerEvents={peStroke}
+        />
+        <rect
+          x={leftX}
+          y={slTop}
+          width={boxW}
+          height={slH}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={10}
+          pointerEvents={peStroke}
+        />
+        <line x1={leftX} y1={p0.y} x2={leftX + boxW} y2={p0.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
+        <line x1={leftX} y1={p0.y} x2={leftX + boxW} y2={p0.y} stroke="#787B86" strokeWidth={1.2} pointerEvents="none" />
 
-        <g transform={`translate(${leftX + boxW * 0.5 - 92}, ${isLong ? tpTop - 22 : tpTop + tpH + 4})`}>
+        <g transform={`translate(${leftX + boxW * 0.5 - 92}, ${isLong ? tpTop - 22 : tpTop + tpH + 4})`} pointerEvents={peAll}>
           <rect width={184} height={18} rx={3} fill="#089981" />
           <text x={92} y={12.5} textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="600" fontFamily="JetBrains Mono">
             Target: {metrics.tpDiff.toFixed(inst.decimals)} ({metrics.tpPct.toFixed(2)}%)
           </text>
         </g>
 
-        <g transform={`translate(${leftX + boxW * 0.5 - 86}, ${p0.y - 11})`}>
+        <g transform={`translate(${leftX + boxW * 0.5 - 86}, ${p0.y - 11})`} pointerEvents={peAll}>
           <rect width={172} height={22} rx={3} fill="#434651" stroke="#64748B" strokeWidth={0.8} />
           <text x={86} y={14.5} textAnchor="middle" fill="#F8FAFC" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono">
             {isLong ? 'LONG' : 'SHORT'} · R:R {metrics.rr.toFixed(2)} · +${metrics.targetAmount.toFixed(0)}
           </text>
         </g>
 
-        <g transform={`translate(${leftX + boxW * 0.5 - 88}, ${isLong ? slTop + slH + 4 : slTop - 22})`}>
+        <g transform={`translate(${leftX + boxW * 0.5 - 88}, ${isLong ? slTop + slH + 4 : slTop - 22})`} pointerEvents={peAll}>
           <rect width={176} height={18} rx={3} fill="#F23645" />
           <text x={88} y={12.5} textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="600" fontFamily="JetBrains Mono">
             Stop: {metrics.slDiff.toFixed(inst.decimals)} ({metrics.slPct.toFixed(2)}%)
@@ -393,14 +431,14 @@ export function DrawingSvgRenderer({
           <polygon
             points={`${valid[0].x},${valid[0].y} ${valid[1].x},${valid[1].y} ${valid[2].x},${valid[2].y}`}
             fill="rgba(41, 98, 255, 0.16)"
-            pointerEvents={peAll}
+            pointerEvents={fillPe}
           />
         )}
         {drawing.type === 'xabcd' && valid.length >= 5 && (
           <polygon
             points={`${valid[2].x},${valid[2].y} ${valid[3].x},${valid[3].y} ${valid[4].x},${valid[4].y}`}
             fill="rgba(41, 98, 255, 0.16)"
-            pointerEvents={peAll}
+            pointerEvents={fillPe}
           />
         )}
         <polyline
@@ -442,17 +480,18 @@ export function DrawingSvgRenderer({
     const mid0 = { x: (p0.x + q0.x) / 2, y: (p0.y + q0.y) / 2 };
     const mid1 = { x: (p1.x + q1.x) / 2, y: (p1.y + q1.y) / 2 };
     return (
-      <g {...wrapEvents} className="cursor-pointer">
+      <g {...wrapEvents} className={fillPe === 'all' ? 'cursor-move' : 'cursor-pointer'}>
         <polygon
           points={`${p0.x},${p0.y} ${p1.x},${p1.y} ${q1.x},${q1.y} ${q0.x},${q0.y}`}
           fill={hexToRgba(fillHex, fillAlpha)}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
         />
         <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
         <line x1={q0.x} y1={q0.y} x2={q1.x} y2={q1.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={drawing.color} strokeWidth={strokeW} />
-        <line x1={q0.x} y1={q0.y} x2={q1.x} y2={q1.y} stroke={drawing.color} strokeWidth={strokeW} />
-        <line x1={mid0.x} y1={mid0.y} x2={mid1.x} y2={mid1.y} stroke={drawing.color} strokeWidth={1} strokeDasharray="4 4" />
+        <line x1={mid0.x} y1={mid0.y} x2={mid1.x} y2={mid1.y} stroke="transparent" strokeWidth={12} pointerEvents={peStroke} />
+        <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={drawing.color} strokeWidth={strokeW} pointerEvents="none" />
+        <line x1={q0.x} y1={q0.y} x2={q1.x} y2={q1.y} stroke={drawing.color} strokeWidth={strokeW} pointerEvents="none" />
+        <line x1={mid0.x} y1={mid0.y} x2={mid1.x} y2={mid1.y} stroke={drawing.color} strokeWidth={1} strokeDasharray="4 4" pointerEvents="none" />
         {renderHandles()}
       </g>
     );
@@ -470,10 +509,10 @@ export function DrawingSvgRenderer({
         <line x1={p0.x} y1={p0.y} x2={med.b.x} y2={med.b.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
         <line x1={p1.x} y1={p1.y} x2={p1.x + dx} y2={p1.y + dy} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
         <line x1={p2.x} y1={p2.y} x2={p2.x + dx} y2={p2.y + dy} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={drawing.color} strokeWidth={1} strokeDasharray="3 3" />
-        <line x1={p0.x} y1={p0.y} x2={med.b.x} y2={med.b.y} stroke={drawing.color} strokeWidth={strokeW} />
-        <line x1={p1.x} y1={p1.y} x2={p1.x + dx} y2={p1.y + dy} stroke={drawing.color} strokeWidth={1.3} />
-        <line x1={p2.x} y1={p2.y} x2={p2.x + dx} y2={p2.y + dy} stroke={drawing.color} strokeWidth={1.3} />
+        <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={drawing.color} strokeWidth={1} strokeDasharray="3 3" pointerEvents="none" />
+        <line x1={p0.x} y1={p0.y} x2={med.b.x} y2={med.b.y} stroke={drawing.color} strokeWidth={strokeW} pointerEvents="none" />
+        <line x1={p1.x} y1={p1.y} x2={p1.x + dx} y2={p1.y + dy} stroke={drawing.color} strokeWidth={1.3} pointerEvents="none" />
+        <line x1={p2.x} y1={p2.y} x2={p2.x + dx} y2={p2.y + dy} stroke={drawing.color} strokeWidth={1.3} pointerEvents="none" />
         {renderHandles()}
       </g>
     );
@@ -483,14 +522,21 @@ export function DrawingSvgRenderer({
   if (drawing.type === 'triangle' && pts[2]) {
     const p2 = pts[2];
     return (
-      <g {...wrapEvents} className="cursor-pointer">
+      <g {...wrapEvents} className={fillPe === 'all' ? 'cursor-move' : 'cursor-pointer'}>
         <polygon
           points={`${p0.x},${p0.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`}
           fill={hexToRgba(fillHex, fillAlpha)}
           stroke={drawing.color}
           strokeWidth={strokeW}
           strokeDasharray={dash}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
+        />
+        <polygon
+          points={`${p0.x},${p0.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          pointerEvents={peStroke}
         />
         {renderHandles()}
       </g>
@@ -549,26 +595,40 @@ export function DrawingSvgRenderer({
 
     return (
       <g {...wrapEvents} className="cursor-pointer">
-        {/* Full bounding hit area so 1 single click ALWAYS selects Fib */}
-        <rect
-          x={Math.min(left, right) - 6}
-          y={minY - 8}
-          width={Math.max(32, Math.abs(right - left) + 12)}
-          height={Math.max(24, maxY - minY + 16)}
-          fill="transparent"
-          pointerEvents={peAll}
-        />
+        {/* Eraser catch area only; in cursor mode bands pass directly through so zoom/pan stay smooth! */}
+        {activeTool === 'eraser' && !previewOnly && (
+          <rect
+            x={Math.min(left, right) - 6}
+            y={minY - 8}
+            width={Math.max(32, Math.abs(right - left) + 12)}
+            height={Math.max(24, maxY - minY + 16)}
+            fill="transparent"
+            pointerEvents="all"
+          />
+        )}
 
         {trendLineVisible && (
-          <line
-            x1={p0.x}
-            y1={p0.y}
-            x2={p1.x}
-            y2={p1.y}
-            stroke={trendLineColor}
-            strokeWidth={1.1}
-            strokeDasharray={trendLineDash}
-          />
+          <>
+            <line
+              x1={p0.x}
+              y1={p0.y}
+              x2={p1.x}
+              y2={p1.y}
+              stroke="transparent"
+              strokeWidth={14}
+              pointerEvents={peStroke}
+            />
+            <line
+              x1={p0.x}
+              y1={p0.y}
+              x2={p1.x}
+              y2={p1.y}
+              stroke={trendLineColor}
+              strokeWidth={1.1}
+              strokeDasharray={trendLineDash}
+              pointerEvents="none"
+            />
+          </>
         )}
 
         {activeLevels.map((lvl, idx) => {
@@ -587,6 +647,7 @@ export function DrawingSvgRenderer({
                   width={Math.max(10, right - left)}
                   height={Math.abs(nextY - y)}
                   fill={hexToRgba(lvlColor, bgAlpha)}
+                  pointerEvents="none"
                 />
               )}
               <line x1={left} y1={y} x2={right} y2={y} stroke="transparent" strokeWidth={12} pointerEvents={peStroke} />
@@ -598,6 +659,7 @@ export function DrawingSvgRenderer({
                 stroke={lvlColor}
                 strokeWidth={levelStrokeW}
                 strokeDasharray={levelDash}
+                pointerEvents="none"
               />
               {drawing.showPriceLabels !== false && (
                 <text
@@ -608,6 +670,7 @@ export function DrawingSvgRenderer({
                   fontSize="10"
                   fontWeight="600"
                   fontFamily="JetBrains Mono"
+                  pointerEvents={peAll}
                 >
                   {lvl.ratio} ({levelPrice.toFixed(inst.decimals)})
                 </text>
@@ -632,8 +695,8 @@ export function DrawingSvgRenderer({
           return (
             <g key={f}>
               <line x1={x} y1={0} x2={x} y2={canvasHeight} stroke="transparent" strokeWidth={12} pointerEvents={peStroke} />
-              <line x1={x} y1={0} x2={x} y2={canvasHeight} stroke={drawing.color} strokeWidth={1} strokeDasharray="3 3" />
-              <text x={x + 4} y={24} fill={drawing.color} fontSize="10" fontFamily="JetBrains Mono">
+              <line x1={x} y1={0} x2={x} y2={canvasHeight} stroke={drawing.color} strokeWidth={1} strokeDasharray="3 3" pointerEvents="none" />
+              <text x={x + 4} y={24} fill={drawing.color} fontSize="10" fontFamily="JetBrains Mono" pointerEvents={peAll}>
                 {f}
               </text>
             </g>
@@ -651,7 +714,7 @@ export function DrawingSvgRenderer({
     const w = Math.max(4, Math.abs(p1.x - p0.x));
     const h = Math.max(4, Math.abs(p1.y - p0.y));
     return (
-      <g {...wrapEvents} className="cursor-move">
+      <g {...wrapEvents} className={fillPe === 'all' ? 'cursor-move' : 'cursor-pointer'}>
         <rect
           x={x}
           y={y}
@@ -661,9 +724,21 @@ export function DrawingSvgRenderer({
           stroke={drawing.color}
           strokeWidth={strokeW}
           strokeDasharray={dash}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
         />
-        {drawing.text && renderMidText(x + w / 2, y + h / 2 + 4)}
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          pointerEvents={peStroke}
+        />
+        {drawing.text && (
+          <g pointerEvents={peAll}>{renderMidText(x + w / 2, y + h / 2 + 4)}</g>
+        )}
         {renderHandles()}
       </g>
     );
@@ -674,7 +749,7 @@ export function DrawingSvgRenderer({
     const rx = drawing.type === 'circle' ? getCircleRadiusPx(p0, p1) : Math.max(6, Math.abs(p1.x - p0.x));
     const ry = drawing.type === 'circle' ? rx : Math.max(6, Math.abs(p1.y - p0.y));
     return (
-      <g {...wrapEvents} className="cursor-move">
+      <g {...wrapEvents} className={fillPe === 'all' ? 'cursor-move' : 'cursor-pointer'}>
         <ellipse
           cx={p0.x}
           cy={p0.y}
@@ -684,7 +759,17 @@ export function DrawingSvgRenderer({
           stroke={drawing.color}
           strokeWidth={strokeW}
           strokeDasharray={dash}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
+        />
+        <ellipse
+          cx={p0.x}
+          cy={p0.y}
+          rx={rx}
+          ry={ry}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          pointerEvents={peStroke}
         />
         {renderHandles()}
       </g>
@@ -716,12 +801,22 @@ export function DrawingSvgRenderer({
           fill={hexToRgba(accent, 0.16)}
           stroke={accent}
           strokeWidth={1.2}
-          pointerEvents={peAll}
+          pointerEvents={fillPe}
         />
-        <line x1={x + w / 2} y1={p0.y} x2={x + w / 2} y2={p1.y} stroke={accent} strokeWidth={1.2} />
-        <line x1={p0.x} y1={y + h / 2} x2={p1.x} y2={y + h / 2} stroke={accent} strokeWidth={1.2} />
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          pointerEvents={peStroke}
+        />
+        <line x1={x + w / 2} y1={p0.y} x2={x + w / 2} y2={p1.y} stroke={accent} strokeWidth={1.2} pointerEvents="none" />
+        <line x1={p0.x} y1={y + h / 2} x2={p1.x} y2={y + h / 2} stroke={accent} strokeWidth={1.2} pointerEvents="none" />
 
-        <g transform={`translate(${x + w / 2 - 96}, ${up ? Math.max(6, y - 42) : Math.min(canvasHeight - 44, y + h + 6)})`}>
+        <g transform={`translate(${x + w / 2 - 96}, ${up ? Math.max(6, y - 42) : Math.min(canvasHeight - 44, y + h + 6)})`} pointerEvents={peAll}>
           <rect width={192} height={36} rx={4} fill={accent} />
           <text x={96} y={14} textAnchor="middle" fill="#FFFFFF" fontSize="10.5" fontWeight="700" fontFamily="JetBrains Mono">
             {stats.priceDiff >= 0 ? '+' : ''}
@@ -747,7 +842,7 @@ export function DrawingSvgRenderer({
     return (
       <g {...wrapEvents} className="cursor-pointer">
         <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="transparent" strokeWidth={14} pointerEvents={peStroke} />
-        <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} />
+        <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={drawing.color} strokeWidth={strokeW} strokeDasharray={dash} pointerEvents="none" />
         <polygon points={`${p1.x},${p1.y} ${a1.x},${a1.y} ${a2.x},${a2.y}`} fill={drawing.color} pointerEvents={peAll} />
         {renderHandles()}
       </g>
@@ -773,6 +868,7 @@ export function DrawingSvgRenderer({
         stroke={drawing.color}
         strokeWidth={strokeW}
         strokeDasharray={dash}
+        pointerEvents="none"
       />
 
       {drawing.type === 'trend_angle' && (
