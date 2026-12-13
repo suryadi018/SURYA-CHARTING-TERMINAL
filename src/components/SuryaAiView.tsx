@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Globe, ImagePlus, Plus, Send, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Globe, ImagePlus, Plus, Send, Sparkles, X } from 'lucide-react';
 import { formatTimeInZone } from '../lib/analytics';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
@@ -75,6 +75,7 @@ export function SuryaAiView() {
   const [imageMimeType, setImageMimeType] = useState<string>('image/png');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -180,32 +181,54 @@ export function SuryaAiView() {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-130px)] min-h-[560px]">
+    <div className="flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-4 h-[calc(100dvh-134px)] lg:h-[calc(100vh-130px)] min-h-[480px]">
       {/* Conversation Memory Sidebar */}
-      <aside className="lg:col-span-3 bg-[#0D131F] border border-slate-800/80 rounded-lg p-3 flex flex-col">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h2 className="font-display text-sm font-semibold text-slate-100">SURYA AI</h2>
-            <p className="text-[11px] font-mono text-slate-400">
+      <aside className="lg:col-span-3 bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3 flex flex-col shrink-0">
+        <div className="flex items-center justify-between gap-2 lg:mb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-sm font-semibold text-slate-100">SURYA AI</h2>
+              <span className="lg:hidden text-[10px] font-mono text-slate-400">
+                {usage.count}/{limits.maxAiPerDay}
+              </span>
+            </div>
+            <p className="hidden lg:block text-[11px] font-mono text-slate-400">
               Quota: {usage.count} / {limits.maxAiPerDay} today
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleNewThread}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-500 text-slate-950 rounded hover:bg-amber-400"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileThreadsOpen((o) => !o)}
+              className="lg:hidden inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-[#131B2B] border border-slate-700 text-slate-300 rounded max-w-[140px]"
+            >
+              <span className="truncate">{activeThread?.title || 'Threads'}</span>
+              {mobileThreadsOpen ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleNewThread}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-500 text-slate-950 rounded hover:bg-amber-400"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-1">
+        <div
+          className={`${
+            mobileThreadsOpen ? 'mt-2 max-h-40 flex' : 'hidden'
+          } lg:flex flex-col flex-1 overflow-y-auto space-y-1`}
+        >
           {threads.map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveThreadId(t.id)}
+              onClick={() => {
+                setActiveThreadId(t.id);
+                setMobileThreadsOpen(false);
+              }}
               className={`w-full text-left px-3 py-2 rounded text-xs transition-colors ${
                 activeThread?.id === t.id
                   ? 'bg-[#131B2B] text-amber-400 border border-amber-500/40'
@@ -222,13 +245,13 @@ export function SuryaAiView() {
       </aside>
 
       {/* Main Chat Viewport */}
-      <div className="lg:col-span-9 bg-[#0D131F] border border-slate-800/80 rounded-lg flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-[#090E18]">
-          <div>
-            <div className="text-sm font-semibold text-slate-100">
+      <div className="flex-1 min-h-0 lg:col-span-9 bg-[#0D131F] border border-slate-800/80 rounded-lg flex flex-col overflow-hidden">
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-[#090E18]">
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
               Institutional Macro, Technical &amp; Chart Intelligence
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="hidden sm:block text-[11px] text-slate-400">
               Grounded in live terminal quotes, Macro Radar wire, and Economic Calendar
             </div>
           </div>
@@ -236,19 +259,19 @@ export function SuryaAiView() {
           <button
             type="button"
             onClick={() => setUseSearch((s) => !s)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] sm:text-xs rounded border transition-colors shrink-0 ${
               useSearch
                 ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
                 : 'bg-[#131B2B] border-slate-700 text-slate-400 hover:text-slate-200'
             }`}
           >
             <Globe className="w-3.5 h-3.5" />
-            Web Grounding: {useSearch ? 'ON' : 'OFF'}
+            Web: {useSearch ? 'ON' : 'OFF'}
           </button>
         </div>
 
         {/* Messages Feed */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4">
           {(!activeThread || activeThread.messages.length === 0) && (
             <div className="py-8 max-w-2xl mx-auto space-y-4">
               <div className="text-center">
@@ -281,7 +304,7 @@ export function SuryaAiView() {
               className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-3xl rounded-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-[92%] sm:max-w-3xl break-words rounded-lg px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed whitespace-pre-wrap ${
                   m.role === 'user'
                     ? 'bg-amber-500/15 border border-amber-500/40 text-slate-100'
                     : 'bg-[#090E18] border border-slate-800 text-slate-200'
@@ -338,7 +361,7 @@ export function SuryaAiView() {
             e.preventDefault();
             handleSend();
           }}
-          className="p-3 border-t border-slate-800 bg-[#090E18] space-y-2"
+          className="p-2.5 sm:p-3 border-t border-slate-800 bg-[#090E18] space-y-2"
         >
           {imageBase64 && (
             <div className="inline-flex items-center gap-2 bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200">
@@ -349,7 +372,7 @@ export function SuryaAiView() {
             </div>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <input
               ref={fileInputRef}
               type="file"
@@ -361,7 +384,7 @@ export function SuryaAiView() {
               type="button"
               aria-label="Upload chart screenshot"
               onClick={() => fileInputRef.current?.click()}
-              className="p-2.5 rounded bg-[#131B2B] border border-slate-700 text-slate-300 hover:text-amber-400 transition-colors"
+              className="shrink-0 p-2 sm:p-2.5 rounded bg-[#131B2B] border border-slate-700 text-slate-300 hover:text-amber-400 transition-colors"
               title="Upload Chart Screenshot for AI Vision Analysis"
             >
               <ImagePlus className="w-4 h-4" />
@@ -371,17 +394,18 @@ export function SuryaAiView() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask SURYA AI about XAUUSD, DXY, Yields, Smart Money structure, or uploaded chart..."
-              className="flex-1 bg-[#131B2B] border border-slate-700 rounded px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
+              placeholder="Ask SURYA AI (XAUUSD, DXY, Chart)..."
+              className="min-w-0 flex-1 bg-[#131B2B] border border-slate-700 rounded px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
             />
 
             <button
               type="submit"
+              aria-label="Analyze prompt"
               disabled={sending || !input.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded disabled:opacity-50"
+              className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-sm font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
-              Analyze
+              <span className="hidden sm:inline">Analyze</span>
             </button>
           </div>
         </form>

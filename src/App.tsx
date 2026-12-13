@@ -128,7 +128,7 @@ function TerminalShell() {
                 type="button"
                 aria-label="Close navigation menu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1 text-slate-400"
+                className="p-2 text-slate-400 hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -148,6 +148,9 @@ function TerminalShell() {
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {item.id === 'alerts' && unreadCount > 0 && (
+                    <span className="ml-auto font-mono text-[10px] text-amber-400">{unreadCount}</span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -159,22 +162,22 @@ function TerminalShell() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean 3-Zone Institutional Header */}
-        <header className="h-14 px-4 border-b border-slate-800/80 bg-[#0A0F1A] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-12 sm:h-14 px-3 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] flex items-center justify-between gap-2 sm:gap-4 shrink-0 sticky top-0 z-30 md:static">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-1.5 rounded bg-[#131B2B] text-slate-300"
+              className="md:hidden p-2 rounded bg-[#131B2B] text-slate-300"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h1 className="font-display text-sm font-semibold text-slate-100 whitespace-nowrap truncate">
+            <h1 className="font-display text-xs sm:text-sm font-semibold text-slate-100 whitespace-nowrap truncate">
               SBT / {currentNavLabel}
             </h1>
           </div>
 
-          <div className="flex items-center gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 text-xs shrink-0">
             <span
               className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap ${
                 wsConnected ? 'text-emerald-400' : 'text-amber-400'
@@ -189,12 +192,13 @@ function TerminalShell() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium bg-[#131B2B] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs font-medium bg-[#131B2B] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded whitespace-nowrap shrink-0"
             >
               {isGuest ? (
                 <>
                   <User className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Sign in with Google</span>
+                  <span className="hidden sm:inline">Sign in with Google</span>
+                  <span className="sm:hidden">Google</span>
                 </>
               ) : (
                 <>
@@ -210,7 +214,7 @@ function TerminalShell() {
                       {(user?.name || 'S').charAt(0).toUpperCase()}
                     </span>
                   )}
-                  <span className="truncate max-w-[140px]">{user?.name}</span>
+                  <span className="truncate max-w-[96px] sm:max-w-[140px]">{user?.name}</span>
                 </>
               )}
             </button>
@@ -218,7 +222,7 @@ function TerminalShell() {
         </header>
 
         {errorBanner && (
-          <div className="mx-4 mt-3 flex items-center justify-between bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs px-3 py-2 rounded">
+          <div className="mx-3 sm:mx-4 mt-3 flex items-center justify-between bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs px-3 py-2 rounded">
             <span>{errorBanner}</span>
             <button type="button" onClick={clearErrorBanner} className="text-rose-300 hover:text-white">
               <X className="w-3.5 h-3.5" />
@@ -226,7 +230,7 @@ function TerminalShell() {
           </div>
         )}
 
-        <main className="flex-1 p-4 overflow-y-auto">
+        <main className="flex-1 p-2.5 sm:p-4 pb-20 md:pb-4 overflow-y-auto">
           {nav === 'overview' && <OverviewView />}
           {nav === 'chart' && <ChartTerminal />}
           {nav === 'market_watch' && <MarketWatchView />}
@@ -239,6 +243,48 @@ function TerminalShell() {
           {nav === 'settings' && <SettingsView />}
         </main>
       </div>
+
+      {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Ergonomics) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0F1A]/95 backdrop-blur-md border-t border-slate-800/90 grid grid-cols-5 items-center"
+      >
+        {(
+          [
+            { id: 'overview' as const, label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+            { id: 'chart' as const, label: 'Chart', icon: <CandlestickChart className="w-4 h-4" /> },
+            { id: 'portfolio' as const, label: 'Portfolio', icon: <Briefcase className="w-4 h-4" /> },
+            { id: 'ai_assistant' as const, label: 'AI', icon: <Sparkles className="w-4 h-4" /> },
+          ] as const
+        ).map((tab) => {
+          const isActive = nav === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setNav(tab.id)}
+              className={`flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
+                isActive ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
+            ['market_watch', 'macro_radar', 'calendar', 'intelligence', 'alerts', 'settings'].includes(nav)
+              ? 'text-amber-400'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Menu className="w-4 h-4" />
+          <span>Menu</span>
+        </button>
+      </nav>
 
       <AuthModal />
     </div>

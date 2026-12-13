@@ -5,6 +5,7 @@ import {
   Maximize2,
   Minimize2,
   Pause,
+  PenTool,
   Play,
   Plus,
   Redo2,
@@ -63,6 +64,7 @@ export function ChartTerminal() {
   const [selectedPaneIdx, setSelectedPaneIdx] = useState(0);
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
   const [fullscreen, setFullscreen] = useState(false);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
 
   const {
     magnetMode,
@@ -366,21 +368,22 @@ export function ChartTerminal() {
       ? 'grid-cols-1'
       : 'grid-cols-1 lg:grid-cols-2';
 
-  const paneHeight = activeLayout.grid === '1x1' ? (fullscreen ? 740 : 580) : 360;
+  const isNarrowMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+  const paneHeight = activeLayout.grid === '1x1' ? (fullscreen ? 740 : isNarrowMobile ? 410 : 580) : isNarrowMobile ? 300 : 360;
 
   return (
     <div className={fullscreen ? 'fixed inset-0 z-50 bg-black p-2.5 overflow-y-auto space-y-2' : 'space-y-2.5'}>
       {/* Top Management Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A0E17] border border-slate-800/90 rounded-lg px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 bg-[#0A0E17] border border-slate-800/90 rounded-lg px-2.5 sm:px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
           {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
-          <label className="text-xs text-slate-400 flex items-center gap-2">
-            <span>Pair</span>
+          <label className="text-xs text-slate-400 flex items-center gap-1.5 flex-1 min-w-0 sm:flex-none">
+            <span className="shrink-0">Pair</span>
             <select
               aria-label="Select chart instrument"
               value={activePane.symbol}
               onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
-              className="bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
+              className="w-full min-w-0 max-w-full sm:w-auto truncate bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2 sm:px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
             >
               {(
                 [
@@ -402,6 +405,21 @@ export function ChartTerminal() {
               ))}
             </select>
           </label>
+
+          {/* Mobile Drawing Rail Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileRailOpen((o) => !o)}
+            className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded border shrink-0 ${
+              mobileRailOpen
+                ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300 font-semibold'
+                : 'bg-[#131B2B] border-slate-700 text-slate-200'
+            }`}
+            title="Toggle Drawing Tools"
+          >
+            <PenTool className="w-3.5 h-3.5" />
+            <span>Tools</span>
+          </button>
 
           {/* TradingView Replay + Undo/Redo Strip */}
           <div className="flex items-center gap-1 bg-[#111722] p-1 rounded border border-slate-800">
@@ -451,7 +469,7 @@ export function ChartTerminal() {
           </div>
 
           {/* Split-Screen Layout Switcher */}
-          <div className="flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
+          <div className="hidden sm:flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
             <LayoutGridIcon className="w-3.5 h-3.5 text-slate-400 mx-1" />
             {(['1x1', '2x1', '1x2', '2x2'] as LayoutGrid[]).map((g) => (
               <button
@@ -470,7 +488,7 @@ export function ChartTerminal() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
           <select
             aria-label="Load saved chart template"
             value={activeLayout.id}
@@ -478,7 +496,7 @@ export function ChartTerminal() {
               const found = layouts.find((l) => l.id === e.target.value);
               if (found) setActiveLayout(found);
             }}
-            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 max-w-[160px]"
+            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 min-w-0 flex-1 sm:flex-none max-w-full sm:max-w-[160px] truncate"
           >
             {layouts.map((l) => (
               <option key={l.id} value={l.id}>
@@ -680,27 +698,29 @@ export function ChartTerminal() {
 
       {/* Main Workspace: TradingView Nested Left Drawing Rail + Multi-Pane Chart Grid */}
       <div className="flex gap-2 items-start">
-        <TradingViewDrawingRail
-          activeTool={activeTool}
-          onSelectTool={setActiveTool}
-          onZoomIn={() => setZoomTrigger((z) => z + 1)}
-          magnetMode={magnetMode}
-          onCycleMagnet={cycleMagnetMode}
-          stayInDrawingMode={stayInDrawingMode}
-          onToggleStayInDrawingMode={() => saveDrawingPrefs({ stayInDrawingMode: !stayInDrawingMode })}
-          drawingsLocked={drawingsLocked}
-          onToggleLockDrawings={() => saveDrawingPrefs({ drawingsLocked: !drawingsLocked })}
-          drawingsHidden={drawingsHidden}
-          onToggleHideDrawings={() => saveDrawingPrefs({ drawingsHidden: !drawingsHidden })}
-          favoriteTools={favoriteTools}
-          onToggleFavorite={toggleFavoriteTool}
-          showFavoritesBar={showFavoritesBar}
-          onToggleShowFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: !showFavoritesBar })}
-          onClearDrawings={() => {
-            saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
-            setSelectedDrawingId(null);
-          }}
-        />
+        <div className={mobileRailOpen ? 'block shrink-0' : 'hidden md:block shrink-0'}>
+          <TradingViewDrawingRail
+            activeTool={activeTool}
+            onSelectTool={setActiveTool}
+            onZoomIn={() => setZoomTrigger((z) => z + 1)}
+            magnetMode={magnetMode}
+            onCycleMagnet={cycleMagnetMode}
+            stayInDrawingMode={stayInDrawingMode}
+            onToggleStayInDrawingMode={() => saveDrawingPrefs({ stayInDrawingMode: !stayInDrawingMode })}
+            drawingsLocked={drawingsLocked}
+            onToggleLockDrawings={() => saveDrawingPrefs({ drawingsLocked: !drawingsLocked })}
+            drawingsHidden={drawingsHidden}
+            onToggleHideDrawings={() => saveDrawingPrefs({ drawingsHidden: !drawingsHidden })}
+            favoriteTools={favoriteTools}
+            onToggleFavorite={toggleFavoriteTool}
+            showFavoritesBar={showFavoritesBar}
+            onToggleShowFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: !showFavoritesBar })}
+            onClearDrawings={() => {
+              saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
+              setSelectedDrawingId(null);
+            }}
+          />
+        </div>
 
         {/* Chart Panes Grid */}
         <div className={`flex-1 grid ${gridClass} gap-2.5 min-w-0`}>

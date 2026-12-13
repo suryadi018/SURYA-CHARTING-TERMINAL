@@ -226,7 +226,7 @@ export function ChartTradeTicket({
       aria-label={editingPosition ? `Edit SL/TP ${symbol}` : `Order Entry ${symbol}`}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="absolute top-12 right-3 z-40 w-[310px] max-w-[calc(100%-24px)] bg-[#131722]/98 border border-slate-700 rounded-lg shadow-2xl p-3.5 text-xs space-y-3"
+      className="fixed inset-x-3 bottom-16 sm:bottom-auto sm:inset-x-auto sm:absolute sm:top-12 sm:right-3 z-50 sm:w-[310px] max-h-[78vh] overflow-y-auto bg-[#131722]/98 border border-slate-700 rounded-xl sm:rounded-lg shadow-2xl p-3.5 text-xs space-y-3"
     >
       <div className="flex items-center justify-between border-b border-slate-800 pb-2">
         <div>

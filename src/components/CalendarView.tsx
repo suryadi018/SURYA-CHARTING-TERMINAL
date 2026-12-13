@@ -44,8 +44,7 @@ export function CalendarView() {
   }, []);
 
   const currencies = useMemo(() => {
-    const set = new Set(calendarEvents.map((e) => e.currency));
-    return ['ALL', ...Array.from(set)];
+    return Array.from(new Set(['ALL', ...calendarEvents.map((e) => e.currency)]));
   }, [calendarEvents]);
 
   const keyCountdowns = useMemo(() => {
@@ -166,14 +165,14 @@ export function CalendarView() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2 bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
-        <div className="flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
+        <div className="col-span-2 flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800 w-full sm:w-auto justify-between sm:justify-start">
           {(['daily', 'weekly', 'monthly'] as const).map((r) => (
             <button
               key={r}
               type="button"
               onClick={() => setRangeFilter(r)}
-              className={`px-2.5 py-1 text-xs capitalize rounded ${
+              className={`flex-1 sm:flex-initial px-2.5 py-1 text-xs capitalize rounded ${
                 rangeFilter === r ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-100'
               }`}
             >
@@ -186,7 +185,7 @@ export function CalendarView() {
           aria-label="Filter currency"
           value={currencyFilter}
           onChange={(e) => setCurrencyFilter(e.target.value)}
-          className="bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          className="bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 min-w-0"
         >
           {currencies.map((c) => (
             <option key={c} value={c}>
@@ -199,7 +198,7 @@ export function CalendarView() {
           aria-label="Filter impact level"
           value={impactFilter}
           onChange={(e) => setImpactFilter(e.target.value as any)}
-          className="bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          className="bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 min-w-0"
         >
           <option value="ALL">Impact: ALL</option>
           <option value="High">High Impact</option>
@@ -211,7 +210,7 @@ export function CalendarView() {
           aria-label="Filter event category"
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          className="col-span-2 sm:col-span-1 bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 min-w-0"
         >
           <option value="ALL">Category: ALL</option>
           <option value="Inflation">Inflation</option>
@@ -231,7 +230,93 @@ export function CalendarView() {
       {/* Main Split: Calendar Table + AI Interpretation Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <div className="xl:col-span-8 bg-[#0D131F] border border-slate-800/80 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+          {/* Mobile Event Cards */}
+          <div className="md:hidden divide-y divide-slate-800/70 max-h-[540px] overflow-y-auto font-mono tabular-nums">
+            {filteredEvents.length === 0 ? (
+              <div className="py-10 text-center font-sans text-xs text-slate-400">
+                {calendarLoading ? 'Loading economic calendar...' : 'No events match your active filters.'}
+              </div>
+            ) : (
+              filteredEvents.map((ev) => {
+                const isUsdHigh = ev.currency === 'USD' && ev.impact === 'High';
+                return (
+                  <div
+                    key={`m_${ev.id}`}
+                    className={`p-3 space-y-2 ${isUsdHigh ? 'bg-amber-500/5' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className="font-bold text-slate-100">{ev.currency}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold ${
+                              ev.impact === 'High'
+                                ? 'bg-rose-500/15 text-rose-400'
+                                : ev.impact === 'Medium'
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {ev.impact}
+                          </span>
+                          <span className="text-slate-400">
+                            {formatDateInZone(ev.dateIso, timezone)} · {formatTimeInZone(ev.dateIso, timezone)}
+                          </span>
+                        </div>
+                        <div className="font-sans text-xs font-medium text-slate-100 mt-1">
+                          {ev.title}
+                        </div>
+                        <div className="font-sans text-[10px] text-slate-500">
+                          {ev.country} · {ev.category}
+                        </div>
+                      </div>
+                      <span className="text-[11px] text-slate-300 shrink-0">
+                        {getCountdownText(ev.dateIso, nowMs)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 bg-[#090E18] border border-slate-800/80 rounded p-2 text-[11px]">
+                      <div>
+                        <div className="font-sans text-[10px] text-slate-500">Prev</div>
+                        <div className="text-slate-400">{ev.previous}</div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-[10px] text-slate-500">Forecast</div>
+                        <div className="text-cyan-400">{ev.forecast}</div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-[10px] text-slate-500">Actual</div>
+                        <div className="text-slate-100 font-semibold">{ev.actual}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 font-sans">
+                      <button
+                        type="button"
+                        aria-label={`Interpret ${ev.title} mobile`}
+                        onClick={() => handleInterpret(ev)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 rounded"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        AI Interpret
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remind ${ev.title} mobile`}
+                        onClick={() => handleArmEventAlert(ev)}
+                        className="p-1.5 rounded bg-[#131B2B] text-slate-400 hover:text-cyan-400"
+                        title="Add Release Alert"
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto max-h-[600px] overflow-y-auto">
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-[#090E18] z-10 border-b border-slate-800 text-slate-400 text-left">
                 <tr>

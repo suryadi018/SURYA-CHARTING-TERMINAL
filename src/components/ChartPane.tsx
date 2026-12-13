@@ -2238,44 +2238,123 @@ export function ChartPane({
       className="flex flex-col border border-slate-800/90 rounded-lg overflow-hidden"
       style={{ backgroundColor: chartAppearance.background }}
     >
-      {/* Pane Top Toolbar matching TradingView Screenshot 2 */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/90 bg-[#0A0E17]">
-        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-          {/* Pair Badge (Gold Bullion Icon for XAUUSD / Asset Monogram) */}
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-[10px] font-mono font-bold text-amber-300 shrink-0">
+      {/* Pane Top Toolbar (2 compact rows on mobile, unified on desktop) */}
+      <div className="flex flex-col gap-1.5 px-2.5 sm:px-3 py-2 border-b border-slate-800/90 bg-[#0A0E17]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <span className="hidden sm:flex w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/60 items-center justify-center text-[10px] font-mono font-bold text-amber-300 shrink-0">
               {pane.symbol.slice(0, 2)}
             </span>
-            <span className="font-mono text-sm font-bold text-slate-100 whitespace-nowrap">{pane.symbol}</span>
+            <span className="font-mono text-xs sm:text-sm font-bold text-slate-100 whitespace-nowrap">{pane.symbol}</span>
             {!compact && (
-              <span className="text-xs text-slate-400 truncate max-w-[140px] hidden sm:inline">{inst.name}</span>
+              <span className="text-xs text-slate-400 truncate max-w-[140px] hidden lg:inline">{inst.name}</span>
+            )}
+            {displayPrice > 0 && (
+              <div className="flex items-center gap-1.5 font-mono text-[11px] sm:text-xs tabular-nums whitespace-nowrap">
+                <span className="text-slate-100 font-bold text-xs sm:text-sm">
+                  {displayPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
+                </span>
+                {liveQuote && (
+                  <span className={liveQuote.changePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {liveQuote.changePercent >= 0 ? '+' : ''}
+                    {liveQuote.changePercent.toFixed(2)}%
+                  </span>
+                )}
+                <span className="text-[11px] text-slate-400 hidden xl:inline">
+                  {liveQuote?.source || feedMeta.source}
+                </span>
+              </div>
             )}
           </div>
 
-          {displayPrice > 0 && (
-            <div className="flex items-center gap-2 font-mono text-xs tabular-nums whitespace-nowrap">
-              <span className="text-slate-100 font-bold text-sm">{displayPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}</span>
-              {liveQuote && (
-                <span className={liveQuote.changePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  {liveQuote.changePercent >= 0 ? '+' : ''}
-                  {liveQuote.changePercent.toFixed(2)}%
-                </span>
-              )}
-              <span className="text-[11px] text-slate-400 hidden xl:inline">
-                {liveQuote?.source || feedMeta.source}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
+            {onOpenObjectTree && (
+              <button
+                type="button"
+                aria-label="Open Object Tree"
+                onClick={onOpenObjectTree}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-cyan-300"
+                title="Object Tree (Indicators & Drawings)"
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={`Snapshot ${pane.symbol} chart`}
+              onClick={handleTakeSnapshot}
+              className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+              title="Take Chart Snapshot (PNG)"
+            >
+              <Camera className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Zoom out ${pane.symbol}`}
+              onClick={() => zoomChart(1.35)}
+              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
+              title="Zoom Out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Zoom in ${pane.symbol}`}
+              onClick={() => zoomChart(0.72)}
+              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
+              title="Zoom In"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            {onToggleExpand && (
+              <button
+                type="button"
+                aria-label={isExpanded ? `Restore ${pane.symbol} size` : `Enlarge ${pane.symbol} pair chart`}
+                onClick={onToggleExpand}
+                className="inline-flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded hover:bg-slate-800 text-amber-400 text-xs font-medium whitespace-nowrap"
+                title={isExpanded ? 'Exit Enlarge' : 'Enlarge Pair Chart'}
+              >
+                {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span className="hidden md:inline">{isExpanded ? 'Restore' : 'Enlarge'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={`Create price alert for ${pane.symbol}`}
+              onClick={() => onQuickAlert(pane.symbol, displayPrice)}
+              className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-amber-400 transition-colors"
+              title="Set Price Alert (Alt+A)"
+            >
+              <Bell className="w-3.5 h-3.5" />
+            </button>
+            {symbolDrawings.length > 0 && (
+              <button
+                type="button"
+                aria-label={`Clear drawings for ${pane.symbol}`}
+                onClick={() => {
+                  saveDrawings(drawings.filter((d) => d.symbol !== pane.symbol));
+                  selectDrawing(null);
+                }}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors"
+                title="Clear symbol drawings"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
 
+        {/* Scrollable Single-Line Chart Controls on Mobile, Flex-Wrap on Desktop */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
           {/* TradingView Quick Timeframe Pills + Full Interval Menu */}
           {!compact ? (
-            <div className="flex items-center gap-0.5 bg-[#131B2B] border border-slate-700/80 rounded p-0.5">
+            <div className="flex items-center gap-0.5 bg-[#131B2B] border border-slate-700/80 rounded p-0.5 shrink-0">
               {QUICK_TIMEFRAMES.map((tf) => (
                 <button
                   key={tf}
                   type="button"
                   onClick={() => onUpdatePane({ timeframe: tf })}
-                  className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors ${
+                  className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors whitespace-nowrap ${
                     pane.timeframe === tf
                       ? 'bg-[#2962FF] text-white font-semibold'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -2303,7 +2382,7 @@ export function ChartPane({
               aria-label={`Timeframe for ${pane.symbol}`}
               value={pane.timeframe}
               onChange={(e) => onUpdatePane({ timeframe: e.target.value as Timeframe })}
-              className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs font-mono rounded px-2 py-1 focus:outline-none focus:border-amber-500"
+              className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs font-mono rounded px-2 py-1 focus:outline-none focus:border-amber-500 shrink-0"
             >
               {TIMEFRAMES.map((tf) => (
                 <option key={tf} value={tf}>
@@ -2318,7 +2397,7 @@ export function ChartPane({
             aria-label={`Chart type for ${pane.symbol}`}
             value={pane.chartType}
             onChange={(e) => onUpdatePane({ chartType: e.target.value as ChartType })}
-            className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-amber-500"
+            className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-amber-500 shrink-0"
           >
             {CHART_TYPES.map((ct) => (
               <option key={ct.id} value={ct.id}>
@@ -2329,7 +2408,7 @@ export function ChartPane({
 
           {/* TradingView + Compare Symbol Overlay */}
           {!compact && (
-            <div className="inline-flex items-center gap-1 bg-[#131B2B] border border-slate-700/80 rounded px-2 py-1 text-xs">
+            <div className="inline-flex items-center gap-1 bg-[#131B2B] border border-slate-700/80 rounded px-2 py-1 text-xs shrink-0">
               <GitCompareArrows className="w-3.5 h-3.5 text-purple-400 shrink-0" />
               <select
                 aria-label="Compare symbol overlay"
@@ -2384,82 +2463,6 @@ export function ChartPane({
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Order</span>
           </button>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {onOpenObjectTree && (
-            <button
-              type="button"
-              aria-label="Open Object Tree"
-              onClick={onOpenObjectTree}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-cyan-300"
-              title="Object Tree (Indicators & Drawings)"
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={`Snapshot ${pane.symbol} chart`}
-            onClick={handleTakeSnapshot}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
-            title="Take Chart Snapshot (PNG)"
-          >
-            <Camera className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Zoom out ${pane.symbol}`}
-            onClick={() => zoomChart(1.35)}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-300"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Zoom in ${pane.symbol}`}
-            onClick={() => zoomChart(0.72)}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-300"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          {onToggleExpand && (
-            <button
-              type="button"
-              aria-label={isExpanded ? `Restore ${pane.symbol} size` : `Enlarge ${pane.symbol} pair chart`}
-              onClick={onToggleExpand}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-800 text-amber-400 text-xs font-medium whitespace-nowrap"
-              title={isExpanded ? 'Exit Enlarge' : 'Enlarge Pair Chart'}
-            >
-              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden md:inline">{isExpanded ? 'Restore' : 'Enlarge'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={`Create price alert for ${pane.symbol}`}
-            onClick={() => onQuickAlert(pane.symbol, displayPrice)}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-amber-400 transition-colors"
-            title="Set Price Alert (Alt+A)"
-          >
-            <Bell className="w-3.5 h-3.5" />
-          </button>
-          {symbolDrawings.length > 0 && (
-            <button
-              type="button"
-              aria-label={`Clear drawings for ${pane.symbol}`}
-              onClick={() => {
-                saveDrawings(drawings.filter((d) => d.symbol !== pane.symbol));
-                selectDrawing(null);
-              }}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors"
-              title="Clear symbol drawings"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
 
@@ -2596,7 +2599,7 @@ export function ChartPane({
 
         {/* TradingView Floating Favorite Drawing Tools Bar */}
         {!compact && showFavoritesBar && favoriteTools.length > 0 && onSelectTool && onHideFavoritesBar && (
-          <div className="absolute top-2 right-20 z-30">
+          <div className="hidden md:block absolute top-2 right-20 z-30">
             <FavoriteToolsToolbar
               favoriteTools={favoriteTools}
               activeTool={activeTool}
@@ -2607,13 +2610,13 @@ export function ChartPane({
         )}
 
         {/* Top-Left Interactive OHLCV, Bid/Ask Spread Box & Editable Indicator Legend */}
-        <div className={`pointer-events-none absolute top-2 z-30 flex flex-col gap-1.5 max-w-[75%] ${pane.compareSymbol ? 'left-16' : 'left-3'}`}>
+        <div className={`pointer-events-none absolute top-2 z-30 flex flex-col gap-1 max-w-[85%] sm:max-w-[75%] ${pane.compareSymbol ? 'left-16' : 'left-2.5 sm:left-3'}`}>
           {latestBar && (
-            <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums bg-black/55 px-2 py-0.5 rounded">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums bg-black/55 px-2 py-0.5 rounded w-fit">
               <span className="font-bold text-slate-100">{pane.symbol} · {pane.timeframe}</span>
-              <span className="text-slate-400">O <strong className="text-slate-200">{latestBar.open.toFixed(inst.decimals)}</strong></span>
-              <span className="text-slate-400">H <strong style={{ color: chartAppearance.upColor }}>{latestBar.high.toFixed(inst.decimals)}</strong></span>
-              <span className="text-slate-400">L <strong style={{ color: chartAppearance.downColor }}>{latestBar.low.toFixed(inst.decimals)}</strong></span>
+              <span className="hidden sm:inline text-slate-400">O <strong className="text-slate-200">{latestBar.open.toFixed(inst.decimals)}</strong></span>
+              <span className="hidden sm:inline text-slate-400">H <strong style={{ color: chartAppearance.upColor }}>{latestBar.high.toFixed(inst.decimals)}</strong></span>
+              <span className="hidden sm:inline text-slate-400">L <strong style={{ color: chartAppearance.downColor }}>{latestBar.low.toFixed(inst.decimals)}</strong></span>
               <span className="text-slate-400">C <strong className="text-slate-100">{latestBar.close.toFixed(inst.decimals)}</strong></span>
               {pane.compareSymbol && (
                 <span
@@ -2644,7 +2647,7 @@ export function ChartPane({
           {!compact && displayPrice > 0 && (
             <div
               className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums w-fit"
-              onMouseDown={(e) => startPanForward(e, mainContainerRef.current)}
+              onMouseDown={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
@@ -2656,7 +2659,7 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open SELL (SHORT) & Atur SL/TP"
-                className="px-2 py-0.5 rounded border border-rose-500/80 bg-rose-950/60 hover:bg-rose-900/80 text-rose-200 font-semibold transition-colors cursor-pointer"
+                className="px-2 py-0.5 rounded border border-rose-500/80 bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 font-semibold transition-colors cursor-pointer"
               >
                 {bidPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-rose-400">SELL</span>
@@ -2672,7 +2675,7 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open BUY (LONG) & Atur SL/TP"
-                className="px-2 py-0.5 rounded border border-blue-500/80 bg-blue-950/60 hover:bg-blue-900/80 text-blue-200 font-semibold transition-colors cursor-pointer"
+                className="px-2 py-0.5 rounded border border-blue-500/80 bg-blue-950/70 hover:bg-blue-900/90 text-blue-200 font-semibold transition-colors cursor-pointer"
               >
                 {askPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-blue-400">BUY</span>
@@ -3207,8 +3210,8 @@ export function ChartPane({
 
       {/* TradingView Bottom Quick Date Range Strip + Live Clock + % / log / auto (matches video 02:10) */}
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-t border-slate-800/90 bg-[#0A0E17] text-[11px] font-mono text-slate-400">
-          <div className="flex items-center gap-1 flex-wrap">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 border-t border-slate-800/90 bg-[#0A0E17] text-[11px] font-mono text-slate-400">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
             {(
               [
                 ['1D', 1],
@@ -3225,14 +3228,14 @@ export function ChartPane({
                 key={label}
                 type="button"
                 onClick={() => applyRangePreset(val)}
-                className="px-2 py-0.5 rounded hover:bg-slate-800 hover:text-slate-100 transition-colors"
+                className="px-2 py-0.5 rounded hover:bg-slate-800 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
                 {label}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-2 tabular-nums">
+          <div className="flex items-center gap-2 tabular-nums ml-auto">
             <span className="text-slate-300">{utcClock} UTC</span>
             <span className="text-slate-700">|</span>
             <button

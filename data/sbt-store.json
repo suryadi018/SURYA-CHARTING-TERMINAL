@@ -3157,9 +3157,11 @@
           "stopLoss": 3768.93,
           "takeProfit": 3829.45,
           "lotSize": 0.5,
-          "status": "OPEN",
+          "status": "CLOSED",
           "openedAt": "2026-12-09T17:16:00.062Z",
-          "notes": "Test Breakout Buy Chart"
+          "notes": "Test Breakout Buy Chart",
+          "closePrice": 3768.93,
+          "closedAt": "2026-12-10T02:14:33.506Z"
         },
         {
           "id": "pos_1796836408209_kdo",
@@ -3169,9 +3171,11 @@
           "stopLoss": 3798.02,
           "takeProfit": 3752.63,
           "lotSize": 0.2,
-          "status": "OPEN",
+          "status": "CLOSED",
           "openedAt": "2026-12-09T17:13:28.209Z",
-          "notes": "Test Resistance Short"
+          "notes": "Test Resistance Short",
+          "closePrice": 3752.63,
+          "closedAt": "2026-12-13T16:47:40.147Z"
         },
         {
           "id": "pos_1796836404818_9od",
@@ -3181,9 +3185,11 @@
           "stopLoss": 3768.29,
           "takeProfit": 3828.81,
           "lotSize": 0.5,
-          "status": "OPEN",
+          "status": "CLOSED",
           "openedAt": "2026-12-09T17:13:24.818Z",
-          "notes": "Test Breakout Buy Chart"
+          "notes": "Test Breakout Buy Chart",
+          "closePrice": 3768.29,
+          "closedAt": "2026-12-10T02:14:33.506Z"
         }
       ],
       "alerts": [

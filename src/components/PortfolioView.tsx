@@ -13,6 +13,11 @@ import { INSTRUMENTS, getInstrument } from '../lib/instruments';
 import { useTerminal } from '../context/TerminalContext';
 import type { ActivityCategory, PortfolioPosition } from '../types/terminal';
 
+function formatUsdSigned(val: number): string {
+  const prefix = val > 0 ? '+' : val < 0 ? '-' : '';
+  return `${prefix}$${Math.abs(val).toLocaleString()}`;
+}
+
 export function PortfolioView() {
   const {
     positions,
@@ -177,23 +182,23 @@ export function PortfolioView() {
       {/* Automatic Today's Profit / Loss Recap */}
       <section
         data-testid="daily-recap-card"
-        className="bg-[#0D131F] border border-slate-800/90 rounded-lg p-4 space-y-3"
+        className="bg-[#0D131F] border border-slate-800/90 rounded-lg p-3 sm:p-4 space-y-2.5 sm:space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <CalendarCheck2 className="w-4 h-4 text-amber-400" />
+            <CalendarCheck2 className="w-4 h-4 text-amber-400 shrink-0" />
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-100">
                 Rekap Hari Ini (Otomatis)
               </h3>
               <p className="text-[11px] text-slate-400">
-                Tanggal {dailyRecap.dateLabel} · Zona waktu {timezone} · Terupdate otomatis dari entry &amp; close
+                {dailyRecap.dateLabel} · {timezone}
               </p>
             </div>
           </div>
 
           <span
-            className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold border ${
+            className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded text-[10px] sm:text-[11px] font-mono font-bold border ${
               dailyRecap.status === 'PROFIT'
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                 : dailyRecap.status === 'LOSS'
@@ -209,8 +214,8 @@ export function PortfolioView() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5 font-mono tabular-nums">
-          <div className="bg-[#090E18] border border-slate-800/90 rounded-lg p-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5 font-mono tabular-nums">
+          <div className="col-span-2 sm:col-span-1 bg-[#090E18] border border-slate-800/90 rounded-lg p-2.5 sm:p-3">
             <div className="font-sans text-[11px] text-slate-400">Total Profit / Loss Hari Ini</div>
             <div
               data-testid="daily-recap-net"
@@ -222,8 +227,7 @@ export function PortfolioView() {
                   : 'text-slate-200'
               }`}
             >
-              {dailyRecap.todayNetPnL > 0 ? '+' : dailyRecap.todayNetPnL < 0 ? '-' : ''}$
-              {Math.abs(dailyRecap.todayNetPnL).toLocaleString()}
+              {formatUsdSigned(dailyRecap.todayNetPnL)}
             </div>
             <div className="font-sans text-[10px] text-slate-500 mt-0.5">
               Realized + Floating Open
@@ -285,23 +289,23 @@ export function PortfolioView() {
       </section>
 
       {/* KPI Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono tabular-nums">
-        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 font-mono tabular-nums">
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
           <div className="font-sans text-[11px] text-slate-400">Net PnL</div>
           <div className={`mt-1 text-base font-bold ${summary.netPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {summary.netPnL >= 0 ? '+' : ''}${summary.netPnL.toLocaleString()}
+            {formatUsdSigned(summary.netPnL)}
           </div>
         </div>
-        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
           <div className="font-sans text-[11px] text-slate-400">Unrealized MtM</div>
           <div className={`mt-1 text-base font-bold ${summary.totalUnrealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {summary.totalUnrealizedPnL >= 0 ? '+' : ''}${summary.totalUnrealizedPnL.toLocaleString()}
+            {formatUsdSigned(summary.totalUnrealizedPnL)}
           </div>
         </div>
-        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
           <div className="font-sans text-[11px] text-slate-400">Realized PnL</div>
           <div className={`mt-1 text-base font-bold ${summary.totalRealizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {summary.totalRealizedPnL >= 0 ? '+' : ''}${summary.totalRealizedPnL.toLocaleString()}
+            {formatUsdSigned(summary.totalRealizedPnL)}
           </div>
         </div>
         <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-3">
@@ -481,7 +485,158 @@ export function PortfolioView() {
 
       {/* Positions & History Ledger */}
       <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Position Cards */}
+        <div className="md:hidden divide-y divide-slate-800/70 font-mono tabular-nums">
+          {positions.length === 0 ? (
+            <div className="py-8 text-center font-sans text-xs text-slate-400">
+              No trading positions logged yet.
+            </div>
+          ) : (
+            positions.map((pos) => {
+              const inst = getInstrument(pos.symbol);
+              const current = quotes[pos.symbol]?.price || pos.entryPrice;
+              const pnl = calculatePositionPnL(pos, current);
+              const rr = calculateRiskReward(pos.side, pos.entryPrice, pos.stopLoss, pos.takeProfit);
+              const isEditingThis = editingPosId === pos.id;
+              return (
+                <div key={`m_${pos.id}`} className="p-3 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-slate-100">{pos.symbol}</span>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-bold rounded ${
+                            pos.side === 'LONG'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-rose-500/15 text-rose-400'
+                          }`}
+                        >
+                          {pos.side}
+                        </span>
+                        <span className="text-[11px] text-slate-400">{pos.lotSize} lot</span>
+                      </div>
+                      <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+                        {formatDateInZone(pos.openedAt, timezone)} ·{' '}
+                        <span className={pos.status === 'OPEN' ? 'text-cyan-400 font-semibold' : 'text-slate-400'}>
+                          {pos.status}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className={`text-sm font-bold ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {formatUsdSigned(pnl)}
+                      </div>
+                      <div className="text-[10px] text-amber-400">R:R 1:{rr}</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 bg-[#090E18] border border-slate-800/80 rounded p-2 text-[11px]">
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500">Entry</div>
+                      <div className="text-slate-200">{pos.entryPrice.toFixed(inst.decimals)}</div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500">Mark / Exit</div>
+                      <div className="text-slate-200">
+                        {(pos.status === 'CLOSED' && pos.closePrice ? pos.closePrice : current).toFixed(inst.decimals)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500">SL / TP</div>
+                      <div className="text-slate-300 truncate">
+                        {pos.stopLoss.toFixed(inst.decimals)} / {pos.takeProfit.toFixed(inst.decimals)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {isEditingThis && pos.status === 'OPEN' && (
+                    <div className="bg-[#090E18] border border-amber-500/30 rounded p-2 space-y-2">
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <label className="block">
+                          <span className="font-sans text-[10px] text-rose-400">Stop Loss</span>
+                          <input
+                            type="number"
+                            step="any"
+                            value={editSl}
+                            onChange={(e) => setEditSl(e.target.value)}
+                            className="mt-0.5 w-full bg-[#131B2B] border border-rose-500/50 rounded px-2 py-1 text-rose-300"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-sans text-[10px] text-emerald-400">Take Profit</span>
+                          <input
+                            type="number"
+                            step="any"
+                            value={editTp}
+                            onChange={(e) => setEditTp(e.target.value)}
+                            className="mt-0.5 w-full bg-[#131B2B] border border-emerald-500/50 rounded px-2 py-1 text-emerald-300"
+                          />
+                        </label>
+                      </div>
+                      {editError && <div className="font-sans text-[11px] text-rose-400">{editError}</div>}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 font-sans">
+                    {pos.status === 'OPEN' && isEditingThis && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveInlineSlTp(pos)}
+                          className="px-3 py-1.5 text-xs bg-amber-500 text-slate-950 font-semibold rounded"
+                        >
+                          Simpan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPosId(null);
+                            setEditError(null);
+                          }}
+                          className="px-2.5 py-1.5 text-xs bg-slate-800 text-slate-300 rounded"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    )}
+                    {pos.status === 'OPEN' && !isEditingThis && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditSlTp(pos)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs bg-slate-800 text-slate-200 rounded"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          SL/TP
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleClosePosition(pos)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs bg-emerald-600/20 text-emerald-300 rounded"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          Close
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Delete ${pos.symbol} position mobile`}
+                      onClick={() => handleDelete(pos.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800/60 rounded"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Position Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="bg-[#090E18] text-slate-400 border-b border-slate-800 text-left">
@@ -559,7 +714,7 @@ export function PortfolioView() {
                       </td>
                       <td className="py-2.5 px-3 text-right text-amber-400">1:{rr}</td>
                       <td className={`py-2.5 px-3 text-right font-bold ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {pnl >= 0 ? '+' : ''}${pnl.toLocaleString()}
+                        {formatUsdSigned(pnl)}
                       </td>
                       <td className="py-2.5 px-3 font-sans">
                         <span className={pos.status === 'OPEN' ? 'text-cyan-400 font-semibold' : 'text-slate-400'}>
@@ -656,13 +811,13 @@ export function PortfolioView() {
                 Simpan ke Google
               </button>
             )}
-            <div className="flex flex-wrap items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
+            <div className="flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800 overflow-x-auto no-scrollbar max-w-full">
               {(['ALL', 'ENTRY', 'DRAWING', 'CHART', 'ALERT', 'AI'] as const).map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setActivityFilter(cat)}
-                  className={`px-2 py-0.5 text-[11px] rounded transition-colors ${
+                  className={`shrink-0 px-2 py-0.5 text-[11px] rounded transition-colors ${
                     activityFilter === cat
                       ? 'bg-amber-500 text-slate-950 font-semibold'
                       : 'text-slate-400 hover:text-slate-100'
