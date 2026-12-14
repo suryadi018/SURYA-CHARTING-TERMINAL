@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarCheck2, CheckCircle2, Cloud, History, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { CalendarCheck2, CheckCircle2, Cloud, History, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   calculateDailyPortfolioRecap,
   calculatePortfolioSummary,
@@ -28,6 +28,9 @@ export function PortfolioView() {
     deleteActivityEntry,
     isGuest,
     setAuthModalOpen,
+    mt5Config,
+    mt5Telemetry,
+    setNav,
   } = useTerminal();
 
   const [activityFilter, setActivityFilter] = useState<'ALL' | ActivityCategory>('ALL');
@@ -170,13 +173,30 @@ export function PortfolioView() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="font-display text-lg font-semibold text-slate-100">
-          Portfolio &amp; Risk Management Ledger
-        </h2>
-        <p className="text-xs text-slate-400">
-          Track open exposure, Stop Loss / Take Profit R:R ratios, Win Rate, and live Equity Curve
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-100">
+            Portfolio &amp; Risk Management Ledger
+          </h2>
+          <p className="text-xs text-slate-400">
+            Track open exposure, Stop Loss / Take Profit R:R ratios, Win Rate, and live Equity Curve
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setNav('mt5')}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-mono border ${
+            mt5Config.enabled && mt5Config.hasKey
+              ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+              : 'bg-[#131B2B] border-slate-700 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5 text-amber-400" />
+          {mt5Config.enabled && mt5Config.hasKey
+            ? `MT5 Sync ${mt5Config.mt5Login} (${mt5Telemetry.connected ? 'Online' : 'Standby'})`
+            : 'Hubungkan MT5 Auto-Sync'}
+        </button>
       </div>
 
       {/* Automatic Today's Profit / Loss Recap */}

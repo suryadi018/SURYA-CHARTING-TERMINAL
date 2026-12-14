@@ -3136,6 +3136,17 @@
       ],
       "positions": [
         {
+          "id": "pos_1797265497866_gty",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3670.94,
+          "stopLoss": 3656.46,
+          "takeProfit": 3700.51,
+          "lotSize": 0.1,
+          "status": "OPEN",
+          "openedAt": "2026-12-14T16:24:57.866Z"
+        },
+        {
           "id": "pos_1796836563800_zg2",
           "symbol": "XAUUSD",
           "side": "SHORT",
@@ -3225,6 +3236,30 @@
         }
       ],
       "notifications": [
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.1 lot @ 3670.94 (SL 3656.46 · TP 3700.51)",
+          "severity": "success",
+          "id": "notif_1797265498289_3qe5",
+          "createdAt": "2026-12-14T16:24:58.289Z",
+          "read": false
+        },
+        {
+          "id": "notif_1797265488110_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3670.93 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-14T16:24:48.110Z",
+          "read": false
+        },
+        {
+          "id": "notif_1797265488110_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3670.93 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-14T16:24:48.110Z",
+          "read": false
+        },
         {
           "title": "Posisi XAUUSD SHORT Ditutup",
           "body": "Exit @ 3783.85 (-$8)",
@@ -3397,7 +3432,62 @@
         "textColor": "#94A3B8",
         "crosshairColor": "#475569",
         "watermarkVisible": true
-      }
+      },
+      "mt5Config": {
+        "enabled": false,
+        "mt5Login": "",
+        "secretHash": "",
+        "secretSalt": "",
+        "keyHint": "",
+        "symbolSuffix": "",
+        "magicNumber": 202605,
+        "slippagePoints": 30,
+        "executionMode": "BRIDGE_EA",
+        "metaApiAccountId": ""
+      },
+      "mt5Telemetry": {
+        "connected": false,
+        "lastHeartbeatAt": null,
+        "metaApiConfigured": false
+      },
+      "mt5Orders": [
+        {
+          "id": "mt5o_1797265497947_cnyk",
+          "positionId": "pos_1797265497866_gty",
+          "mt5Login": "88991122",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 3670.94,
+          "stopLoss": 3656.46,
+          "takeProfit": 3700.51,
+          "status": "EXECUTED",
+          "brokerMessage": "MT5 Retcode 10009",
+          "createdAt": "2026-12-14T16:24:57.947Z",
+          "updatedAt": "2026-12-14T16:25:02.049Z",
+          "mt5Ticket": 88776655,
+          "executedPrice": 2650.25
+        },
+        {
+          "id": "mt5o_1797265395229_mrhp",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "brokerMessage": "MT5 Retcode 10009",
+          "createdAt": "2026-12-14T16:23:15.229Z",
+          "updatedAt": "2026-12-14T16:23:15.631Z",
+          "mt5Ticket": 77441122,
+          "executedPrice": 2645.6
+        }
+      ]
     }
   }
 }

@@ -48,6 +48,22 @@ service cloud.firestore {
       return lst is list && lst.size() <= maxLen;
     }
 
+    function isValidMt5BridgeMeta(mt5) {
+      let allowedKeys = [
+        'enabled', 'mt5Login', 'symbolSuffix', 'magicNumber',
+        'slippagePoints', 'executionMode', 'metaApiAccountId'
+      ];
+      return mt5 is map
+        && mt5.keys().hasOnly(allowedKeys)
+        && isValidOptionalBool(mt5, 'enabled')
+        && isValidOptionalString(mt5, 'mt5Login', 32)
+        && isValidOptionalString(mt5, 'symbolSuffix', 16)
+        && isValidOptionalNumber(mt5, 'magicNumber')
+        && isValidOptionalNumber(mt5, 'slippagePoints')
+        && (!('executionMode' in mt5) || mt5.executionMode in ['BRIDGE_EA', 'METAAPI_CLOUD'])
+        && isValidOptionalString(mt5, 'metaApiAccountId', 80);
+    }
+
     // 3. Entity Validation Blueprints
     function isValidUserWorkspace(data, userId) {
       let reqKeys = [
@@ -60,7 +76,7 @@ service cloud.firestore {
         'uid', 'email', 'name', 'avatarUrl', 'tier', 'timezone', 'activeSymbol',
         'favoriteTools', 'magnetMode', 'stayInDrawingMode', 'drawingsLocked',
         'drawingsHidden', 'showFavoritesBar', 'chartAppearance', 'notificationSettings',
-        'layouts', 'watchlists', 'alerts', 'notifications', 'createdAt', 'updatedAt'
+        'mt5Bridge', 'layouts', 'watchlists', 'alerts', 'notifications', 'createdAt', 'updatedAt'
       ];
       return data.keys().hasAll(reqKeys)
         && data.keys().hasOnly(allKeys)
@@ -81,6 +97,7 @@ service cloud.firestore {
         && data.showFavoritesBar is bool
         && data.chartAppearance is map
         && data.notificationSettings is map
+        && (!('mt5Bridge' in data) || isValidMt5BridgeMeta(data.mt5Bridge))
         && isValidBoundedList(data.layouts, 25)
         && (data.layouts.size() == 0 || data.layouts[0] is map)
         && isValidBoundedList(data.watchlists, 50)
@@ -209,6 +226,42 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidMt5Order(data, orderId) {
+      let reqKeys = [
+        'ownerId', 'id', 'positionId', 'mt5Login', 'action', 'symbol', 'side',
+        'lotSize', 'entryPrice', 'stopLoss', 'takeProfit', 'status',
+        'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+      ];
+      let allKeys = [
+        'ownerId', 'id', 'positionId', 'mt5Login', 'action', 'symbol', 'side',
+        'lotSize', 'entryPrice', 'stopLoss', 'takeProfit', 'status',
+        'mt5Ticket', 'executedPrice', 'brokerMessage',
+        'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(reqKeys)
+        && data.keys().hasOnly(allKeys)
+        && data.ownerId == request.auth.uid
+        && data.id == orderId
+        && isValidId(data.id)
+        && isValidId(data.positionId)
+        && data.mt5Login is string && data.mt5Login.size() >= 1 && data.mt5Login.size() <= 32
+        && data.action in ['OPEN', 'MODIFY_SLTP', 'CLOSE']
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.side in ['LONG', 'SHORT']
+        && (data.lotSize is int || data.lotSize is float) && data.lotSize > 0
+        && (data.entryPrice is int || data.entryPrice is float) && data.entryPrice >= 0
+        && (data.stopLoss is int || data.stopLoss is float) && data.stopLoss >= 0
+        && (data.takeProfit is int || data.takeProfit is float) && data.takeProfit >= 0
+        && data.status in ['PENDING', 'SENT', 'EXECUTED', 'FAILED']
+        && isValidOptionalNumber(data, 'mt5Ticket')
+        && isValidOptionalNumber(data, 'executedPrice')
+        && isValidOptionalString(data, 'brokerMessage', 300)
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -229,6 +282,9 @@ service cloud.firestore {
             'email', 'name', 'avatarUrl', 'tier', 'timezone', 'notificationSettings', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
+            'mt5Bridge', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
             'activeSymbol', 'favoriteTools', 'magnetMode', 'stayInDrawingMode',
             'drawingsLocked', 'drawingsHidden', 'showFavoritesBar', 'chartAppearance',
             'layouts', 'watchlists', 'alerts', 'notifications', 'updatedAt'
@@ -237,7 +293,7 @@ service cloud.firestore {
             'email', 'name', 'avatarUrl', 'tier', 'timezone', 'activeSymbol',
             'favoriteTools', 'magnetMode', 'stayInDrawingMode', 'drawingsLocked',
             'drawingsHidden', 'showFavoritesBar', 'chartAppearance', 'notificationSettings',
-            'layouts', 'watchlists', 'alerts', 'notifications', 'updatedAt'
+            'mt5Bridge', 'layouts', 'watchlists', 'alerts', 'notifications', 'updatedAt'
           ])
         );
       allow delete: if false;
@@ -325,6 +381,27 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /mt5Orders/{orderId} {
+        allow get: if isOwner(userId) && isValidId(orderId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(orderId)
+          && isValidMt5Order(incoming(), orderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(orderId)
+          && isValidMt5Order(incoming(), orderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'mt5Ticket', 'executedPrice', 'brokerMessage', 'updatedAtIso', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(orderId);
       }
     }
   }

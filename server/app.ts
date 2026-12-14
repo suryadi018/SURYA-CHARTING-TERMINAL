@@ -25,14 +25,44 @@ import {
   translateAndAnalyzeNews,
 } from './ai';
 import {
+  createDefaultMt5Config,
+  createDefaultMt5Telemetry,
+  findWorkspaceByMt5Credentials,
   getTierLimits,
   getUserById,
   getWorkspace,
+  hashPassword,
+  sanitizeMt5Config,
   saveStore,
   updateUserAccount,
   upsertGoogleUser,
+  type UserWorkspace,
 } from './store';
-import type { ChartAppearance, Timeframe } from '../src/types/terminal';
+import {
+  executeMetaApiTradeIfConfigured,
+  generateMql5BridgeEa,
+  isValidMt5Login,
+  maskMt5KeyHint,
+  resolveBrokerSymbol,
+} from './mt5';
+import type {
+  ChartAppearance,
+  Mt5AccountTelemetry,
+  Mt5OrderAction,
+  Mt5OrderCommand,
+  Timeframe,
+} from '../src/types/terminal';
+
+function computeLiveMt5Telemetry(ws: UserWorkspace): Mt5AccountTelemetry {
+  const base = ws.mt5Telemetry || createDefaultMt5Telemetry();
+  const lastMs = base.lastHeartbeatAt ? Date.parse(base.lastHeartbeatAt) : 0;
+  const isFresh = Boolean(base.connected && lastMs > 0 && Date.now() - lastMs <= 45_000);
+  return {
+    ...base,
+    connected: isFresh,
+    metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim()),
+  };
+}
 
 let firebaseApiKey = '';
 try {
@@ -580,6 +610,333 @@ export function createApiApp(): express.Express {
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save alerts' });
     }
+  });
+
+  // ==========================================
+  // 6. MT5 AUTO-SYNC BRIDGE & ORDER QUEUE API
+  // ==========================================
+  app.get('/api/mt5/config', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+        orders: ws.mt5Orders.slice(0, 100),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load MT5 config' });
+    }
+  });
+
+  app.put('/api/mt5/config', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const body = req.body || {};
+
+      const mt5Login = String(body.mt5Login ?? '').trim();
+      const rawKey = typeof body.mt5Key === 'string' ? body.mt5Key.trim() : '';
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+      const symbolSuffix = String(body.symbolSuffix ?? ws.mt5Config.symbolSuffix ?? '').trim().slice(0, 16);
+      const magicNumberRaw = Number(body.magicNumber ?? ws.mt5Config.magicNumber ?? 202605);
+      const magicNumber = Number.isFinite(magicNumberRaw) && magicNumberRaw >= 0 ? Math.trunc(magicNumberRaw) : 202605;
+      const slippageRaw = Number(body.slippagePoints ?? ws.mt5Config.slippagePoints ?? 30);
+      const slippagePoints =
+        Number.isFinite(slippageRaw) && slippageRaw >= 1 && slippageRaw <= 5000 ? Math.trunc(slippageRaw) : 30;
+      const executionMode = body.executionMode === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA';
+      const metaApiAccountId =
+        typeof body.metaApiAccountId === 'string'
+          ? body.metaApiAccountId.trim().slice(0, 80)
+          : ws.mt5Config.metaApiAccountId || '';
+
+      if (!isValidMt5Login(mt5Login)) {
+        res.status(400).json({
+          error: 'Kode Login MT5 tidak valid (gunakan 3-32 karakter angka/huruf tanpa spasi).',
+        });
+        return;
+      }
+
+      const hasExistingKey = Boolean(ws.mt5Config.secretHash && ws.mt5Config.secretSalt);
+      if (!rawKey && !hasExistingKey) {
+        res.status(400).json({ error: 'Kata Kunci MT5 wajib diisi untuk menghubungkan akun MT5.' });
+        return;
+      }
+      if (rawKey && rawKey.length < 4) {
+        res.status(400).json({ error: 'Kata Kunci MT5 minimal 4 karakter.' });
+        return;
+      }
+
+      let secretHash = ws.mt5Config.secretHash;
+      let secretSalt = ws.mt5Config.secretSalt;
+      let keyHint = ws.mt5Config.keyHint;
+      if (rawKey) {
+        const hashed = hashPassword(rawKey);
+        secretHash = hashed.hash;
+        secretSalt = hashed.salt;
+        keyHint = maskMt5KeyHint(rawKey);
+      }
+
+      ws.mt5Config = {
+        enabled,
+        mt5Login,
+        secretHash,
+        secretSalt,
+        keyHint,
+        symbolSuffix,
+        magicNumber,
+        slippagePoints,
+        executionMode,
+        metaApiAccountId,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStore();
+
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save MT5 config' });
+    }
+  });
+
+  app.delete('/api/mt5/config', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      ws.mt5Config = createDefaultMt5Config();
+      ws.mt5Telemetry = createDefaultMt5Telemetry();
+      saveStore();
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to clear MT5 config' });
+    }
+  });
+
+  app.get('/api/mt5/orders', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        orders: ws.mt5Orders.slice(0, 100),
+        telemetry: computeLiveMt5Telemetry(ws),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load MT5 orders' });
+    }
+  });
+
+  app.post('/api/mt5/orders', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const cfg = ws.mt5Config;
+      if (!cfg?.enabled || !cfg.mt5Login || !cfg.secretHash) {
+        res.status(400).json({
+          error: 'MT5 Auto-Sync belum aktif. Isi Kode Login MT5 dan Kata Kunci MT5 di menu MT5 Auto-Sync.',
+        });
+        return;
+      }
+
+      const body = req.body || {};
+      const validActions: Mt5OrderAction[] = ['OPEN', 'MODIFY_SLTP', 'CLOSE'];
+      const action = validActions.includes(body.action) ? (body.action as Mt5OrderAction) : 'OPEN';
+      const positionId = String(body.positionId || `pos_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      const symbol = String(body.symbol || '').trim().toUpperCase().slice(0, 32);
+      const side = body.side === 'SHORT' ? 'SHORT' : 'LONG';
+      const lotSize = Number(body.lotSize);
+      const entryPrice = Number(body.entryPrice);
+      const stopLoss = Number(body.stopLoss ?? 0);
+      const takeProfit = Number(body.takeProfit ?? 0);
+
+      if (!symbol || !Number.isFinite(lotSize) || lotSize <= 0 || !Number.isFinite(entryPrice) || entryPrice < 0) {
+        res.status(400).json({ error: 'Payload order MT5 tidak valid.' });
+        return;
+      }
+
+      const prevTicket = ws.mt5Orders.find(
+        (o) => o.positionId === positionId && typeof o.mt5Ticket === 'number' && o.mt5Ticket > 0
+      )?.mt5Ticket;
+
+      const nowIso = new Date().toISOString();
+      const order: Mt5OrderCommand = {
+        id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        positionId,
+        mt5Login: cfg.mt5Login,
+        action,
+        symbol,
+        side,
+        lotSize,
+        entryPrice,
+        stopLoss: Number.isFinite(stopLoss) && stopLoss >= 0 ? stopLoss : 0,
+        takeProfit: Number.isFinite(takeProfit) && takeProfit >= 0 ? takeProfit : 0,
+        status: 'PENDING',
+        ...(prevTicket ? { mt5Ticket: prevTicket } : {}),
+        brokerMessage:
+          cfg.executionMode === 'METAAPI_CLOUD'
+            ? 'Submitting to MetaApi Cloud...'
+            : 'Menunggu polling MT5 Bridge EA...',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (cfg.executionMode === 'METAAPI_CLOUD') {
+        const metaRes = await executeMetaApiTradeIfConfigured({
+          metaApiAccountId: cfg.metaApiAccountId,
+          symbolSuffix: cfg.symbolSuffix,
+          order,
+        });
+        if (metaRes.attempted) {
+          order.status = metaRes.executed ? 'EXECUTED' : 'FAILED';
+          if (metaRes.mt5Ticket) order.mt5Ticket = metaRes.mt5Ticket;
+          order.brokerMessage = metaRes.brokerMessage.slice(0, 300);
+          order.updatedAt = new Date().toISOString();
+        }
+      }
+
+      ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
+      saveStore();
+      res.status(201).json({ order });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to queue MT5 order' });
+    }
+  });
+
+  app.get('/api/mt5/ea-script', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+      const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+      const originUrl = process.env.APP_URL?.trim() || `${proto}://${host}`;
+      const code = generateMql5BridgeEa({
+        originUrl,
+        mt5Login: ws.mt5Config.mt5Login,
+        symbolSuffix: ws.mt5Config.symbolSuffix,
+        magicNumber: ws.mt5Config.magicNumber,
+        slippagePoints: ws.mt5Config.slippagePoints,
+      });
+      res.json({ filename: 'SBT_MT5_AutoBridge.mq5', originUrl, code });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate MT5 EA script' });
+    }
+  });
+
+  // External MT5 Terminal Bridge Routes (authenticated via X-MT5-Login + X-MT5-Key)
+  app.post('/api/mt5/bridge/heartbeat', (req, res) => {
+    const mt5Login = String(req.headers['x-mt5-login'] || '');
+    const mt5Key = String(req.headers['x-mt5-key'] || '');
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: 'Invalid MT5 login or sync key.' });
+      return;
+    }
+
+    const b = req.body || {};
+    const nowIso = new Date().toISOString();
+    match.workspace.mt5Telemetry = {
+      ...match.workspace.mt5Telemetry,
+      connected: true,
+      lastHeartbeatAt: nowIso,
+      brokerServer: typeof b.brokerServer === 'string' ? b.brokerServer.slice(0, 80) : match.workspace.mt5Telemetry?.brokerServer,
+      accountName: typeof b.accountName === 'string' ? b.accountName.slice(0, 80) : match.workspace.mt5Telemetry?.accountName,
+      currency: typeof b.currency === 'string' ? b.currency.slice(0, 12) : match.workspace.mt5Telemetry?.currency,
+      balance: Number.isFinite(Number(b.balance)) ? Number(b.balance) : match.workspace.mt5Telemetry?.balance,
+      equity: Number.isFinite(Number(b.equity)) ? Number(b.equity) : match.workspace.mt5Telemetry?.equity,
+      marginFree: Number.isFinite(Number(b.marginFree)) ? Number(b.marginFree) : match.workspace.mt5Telemetry?.marginFree,
+      openPositionsCount: Number.isFinite(Number(b.openPositionsCount))
+        ? Math.trunc(Number(b.openPositionsCount))
+        : match.workspace.mt5Telemetry?.openPositionsCount,
+      terminalVersion:
+        b.terminalVersion !== undefined ? String(b.terminalVersion).slice(0, 32) : match.workspace.mt5Telemetry?.terminalVersion,
+      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim()),
+    };
+    saveStore();
+    res.json({ ok: true, serverTime: nowIso });
+  });
+
+  app.post('/api/mt5/bridge/poll', (req, res) => {
+    const mt5Login = String(req.headers['x-mt5-login'] || '');
+    const mt5Key = String(req.headers['x-mt5-key'] || '');
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: 'Invalid MT5 login or sync key.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    match.workspace.mt5Telemetry = {
+      ...match.workspace.mt5Telemetry,
+      connected: true,
+      lastHeartbeatAt: nowIso,
+      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim()),
+    };
+
+    const pendingIndex = [...match.workspace.mt5Orders].reverse().findIndex((o) => o.status === 'PENDING');
+    if (pendingIndex === -1) {
+      saveStore();
+      res.json({ hasOrder: false });
+      return;
+    }
+
+    const realIndex = match.workspace.mt5Orders.length - 1 - pendingIndex;
+    const order = match.workspace.mt5Orders[realIndex];
+    order.status = 'SENT';
+    order.updatedAt = nowIso;
+    order.brokerMessage = 'Dikirim ke terminal MT5...';
+    saveStore();
+
+    res.json({
+      hasOrder: true,
+      id: order.id,
+      positionId: order.positionId,
+      action: order.action,
+      symbol: resolveBrokerSymbol(order.symbol, match.workspace.mt5Config.symbolSuffix),
+      side: order.side,
+      lotSize: order.lotSize,
+      entryPrice: order.entryPrice,
+      stopLoss: order.stopLoss,
+      takeProfit: order.takeProfit,
+      mt5Ticket: order.mt5Ticket || 0,
+    });
+  });
+
+  app.post('/api/mt5/bridge/ack', (req, res) => {
+    const mt5Login = String(req.headers['x-mt5-login'] || '');
+    const mt5Key = String(req.headers['x-mt5-key'] || '');
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: 'Invalid MT5 login or sync key.' });
+      return;
+    }
+
+    const b = req.body || {};
+    const orderId = String(b.orderId || '').trim();
+    const order = match.workspace.mt5Orders.find((o) => o.id === orderId);
+    if (!order) {
+      res.status(404).json({ error: 'MT5 order command not found.' });
+      return;
+    }
+
+    const executed = Boolean(b.executed);
+    const ticketRaw = Number(b.mt5Ticket);
+    const execPriceRaw = Number(b.executedPrice);
+    order.status = executed ? 'EXECUTED' : 'FAILED';
+    if (Number.isFinite(ticketRaw) && ticketRaw > 0) order.mt5Ticket = Math.trunc(ticketRaw);
+    if (Number.isFinite(execPriceRaw) && execPriceRaw > 0) order.executedPrice = execPriceRaw;
+    if (typeof b.brokerMessage === 'string' && b.brokerMessage.trim()) {
+      order.brokerMessage = b.brokerMessage.trim().slice(0, 300);
+    } else {
+      order.brokerMessage = executed ? 'Tereksekusi di MT5' : 'Eksekusi MT5 gagal';
+    }
+    order.updatedAt = new Date().toISOString();
+    saveStore();
+
+    res.json({ ok: true, order });
   });
 
   // Guarantee /api/* NEVER falls through to SPA HTML (prevents Unexpected token '<')

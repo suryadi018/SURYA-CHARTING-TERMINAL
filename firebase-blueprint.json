@@ -62,6 +62,10 @@
         "notificationSettings": {
           "type": "object"
         },
+        "mt5Bridge": {
+          "type": "object",
+          "description": "Non-secret MT5 auto-sync settings (never stores MT5 password or bridge key)."
+        },
         "layouts": {
           "type": "array"
         },
@@ -315,12 +319,110 @@
         }
       },
       "required": ["ownerId", "id", "category", "action", "detail", "createdAtIso", "createdAt"]
+    },
+    "Mt5OrderCommand": {
+      "title": "Mt5OrderCommand",
+      "description": "Queued or executed MT5 bridge order instruction synced across devices without any credentials.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "positionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mt5Login": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "action": {
+          "type": "string",
+          "enum": ["OPEN", "MODIFY_SLTP", "CLOSE"]
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "side": {
+          "type": "string",
+          "enum": ["LONG", "SHORT"]
+        },
+        "lotSize": {
+          "type": "number"
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "takeProfit": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "SENT", "EXECUTED", "FAILED"]
+        },
+        "mt5Ticket": {
+          "type": "number"
+        },
+        "executedPrice": {
+          "type": "number"
+        },
+        "brokerMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "positionId",
+        "mt5Login",
+        "action",
+        "symbol",
+        "side",
+        "lotSize",
+        "entryPrice",
+        "stopLoss",
+        "takeProfit",
+        "status",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
-      "description": "Root private Google user workspace settings, chart layouts, indicators, watchlists, favorite drawing tools, and alerts."
+      "description": "Root private Google user workspace settings, chart layouts, indicators, watchlists, favorite drawing tools, alerts, and non-secret MT5 metadata."
     },
     "/users/{userId}/drawings/{drawingId}": {
       "schema": { "$ref": "#/entities/ChartDrawing" },
@@ -337,6 +439,10 @@
     "/users/{userId}/activityHistory/{entryId}": {
       "schema": { "$ref": "#/entities/ActivityHistoryEntry" },
       "description": "User's chronological terminal usage and entry history timeline synced across devices."
+    },
+    "/users/{userId}/mt5Orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Mt5OrderCommand" },
+      "description": "User's MT5 Auto-Sync order commands and execution receipts."
     }
   }
 }

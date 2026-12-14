@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Link2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
   calculatePositionPnL,
   calculateRiskReward,
@@ -7,6 +7,7 @@ import {
   validateTradeOrder,
 } from '../lib/analytics';
 import { getInstrument } from '../lib/instruments';
+import { useTerminal } from '../context/TerminalContext';
 import type { PortfolioPosition } from '../types/terminal';
 
 interface ChartTradeTicketProps {
@@ -48,6 +49,8 @@ export function ChartTradeTicket({
   onSaveEditPosition,
   onClosePositionNow,
 }: ChartTradeTicketProps) {
+  const { mt5Config, mt5Telemetry, setNav } = useTerminal();
+  const mt5Active = Boolean(mt5Config.enabled && mt5Config.hasKey);
   const inst = getInstrument(symbol);
   const marketForSide = (s: 'LONG' | 'SHORT') =>
     s === 'LONG' ? askPrice || bidPrice : bidPrice || askPrice;
@@ -244,6 +247,37 @@ export function ChartTradeTicket({
           className="text-slate-400 hover:text-white p-1"
         >
           <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Compact MT5 Auto-Sync Status Bar */}
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#0D131F] border border-slate-800/90 text-[10px]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              mt5Active
+                ? mt5Telemetry.connected
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-400'
+                : 'bg-slate-600'
+            }`}
+          />
+          <span className="truncate text-slate-300 font-mono">
+            {mt5Active
+              ? `MT5 Auto-Sync · ${mt5Config.mt5Login}`
+              : 'MT5 Auto-Sync belum aktif'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            setNav('mt5');
+          }}
+          className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-medium shrink-0"
+        >
+          <Link2 className="w-3 h-3" />
+          {mt5Active ? 'Status' : 'Atur'}
         </button>
       </div>
 

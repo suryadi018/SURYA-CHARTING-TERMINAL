@@ -7,6 +7,8 @@
 4. `uid`, `ownerId`, `id`, and `createdAt` are immutable after document creation. `createdAt` and `updatedAt` must equal `request.time`.
 5. Once a `TradePosition` reaches terminal status `CLOSED`, it cannot be mutated back to `OPEN` or altered.
 6. `ActivityHistoryEntry` documents are append-only (`allow update: if false`), readable/deletable only by the owner.
+7. `mt5Bridge` on `/users/{userId}` stores non-secret MT5 synchronization settings only (login, suffix, magic number, slippage, execution mode) — never MT5 passwords, bridge keys, or hashes.
+8. `Mt5OrderCommand` documents under `/users/{userId}/mt5Orders/{orderId}` are owned strictly by `request.auth.uid == userId`, enforce immutable identity fields (`ownerId`, `id`, `positionId`, `mt5Login`, `action`, `symbol`, `side`, `lotSize`, `entryPrice`, `stopLoss`, `takeProfit`, `createdAtIso`, `createdAt`), and allow updates only to execution status/telemetry fields.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Cross-User Read (`GET /users/victimUid`)**: Attacker authenticated as `attackerUid` attempts to read `victimUid` workspace -> Denied by `isOwner(userId)`.
@@ -21,3 +23,5 @@
 10. **String Poisoning (`CREATE /users/uid/activityHistory/a1`)**: Injects 10KB string into `detail` (max 500) -> Denied by `.size() <= 500`.
 11. **Activity History Tampering (`UPDATE /users/uid/activityHistory/a1`)**: Attempts to rewrite logged entry action/detail -> Denied by `allow update: if false`.
 12. **Client Query Scraping (`LIST /users/victimUid/drawings`)**: Attempts unauthenticated or non-owner list query -> Denied by `isOwner(userId) && resource.data.ownerId == request.auth.uid`.
+13. **MT5 Credential Smuggling (`UPDATE /users/uid`)**: Client attempts to attach `mt5Key` or `secretHash` inside `mt5Bridge` map or root document -> Root denies unknown keys; `mt5Bridge` enforces strict key allowlist (`enabled`, `mt5Login`, `symbolSuffix`, `magicNumber`, `slippagePoints`, `executionMode`, `metaApiAccountId`).
+14. **MT5 Order Tampering (`UPDATE /users/uid/mt5Orders/o1`)**: Attempts to mutate `symbol`, `side`, `lotSize`, or `mt5Login` after order creation -> Denied by `affectedKeys().hasOnly(['status', 'mt5Ticket', 'executedPrice', 'brokerMessage', 'updatedAtIso', 'updatedAt'])`.

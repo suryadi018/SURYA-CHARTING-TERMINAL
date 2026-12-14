@@ -3,7 +3,11 @@ import type { Unsubscribe } from 'firebase/firestore';
 import { calculatePositionPnL, evaluatePositionSlTpTrigger } from '../lib/analytics';
 import { DEFAULT_CHART_APPEARANCE } from '../lib/chartUtils';
 import { DEFAULT_FAVORITE_TOOLS, getToolDisplayName } from '../lib/drawingUtils';
-import { detectDeviceLabel, diffDrawingsForCloud } from '../lib/cloudSyncUtils';
+import {
+  detectDeviceLabel,
+  diffDrawingsForCloud,
+  sanitizeMt5BridgeForCloud,
+} from '../lib/cloudSyncUtils';
 import { googleSignIn, initAuth, logoutGoogle } from '../lib/firebaseAuth';
 import {
   bootstrapCloudWorkspace,
@@ -13,6 +17,7 @@ import {
   subscribeUserCloudWorkspace,
   syncChatThreadToCloud,
   syncDrawingsDiffToCloud,
+  syncMt5OrderToCloud,
   syncPositionsDiffToCloud,
   syncWorkspacePatchToCloud,
   type CloudWorkspaceSnapshot,
@@ -30,6 +35,10 @@ import type {
   LayoutGrid,
   MacroNewsItem,
   MarketQuote,
+  Mt5AccountTelemetry,
+  Mt5BridgeConfig,
+  Mt5OrderAction,
+  Mt5OrderCommand,
   NavSection,
   PortfolioPosition,
   SavedChartLayout,
@@ -137,6 +146,34 @@ interface TerminalContextValue {
 
   timezone: string;
   setTimezone: (tz: string) => void;
+
+  // MT5 Auto-Sync Bridge
+  mt5Config: Mt5BridgeConfig;
+  mt5Telemetry: Mt5AccountTelemetry;
+  mt5Orders: Mt5OrderCommand[];
+  refreshMt5Status: () => Promise<void>;
+  saveMt5Config: (payload: {
+    enabled: boolean;
+    mt5Login: string;
+    mt5Key?: string;
+    symbolSuffix?: string;
+    magicNumber?: number;
+    slippagePoints?: number;
+    executionMode?: 'BRIDGE_EA' | 'METAAPI_CLOUD';
+    metaApiAccountId?: string;
+  }) => Promise<Mt5BridgeConfig>;
+  disconnectMt5: () => Promise<void>;
+  dispatchMt5Order: (payload: {
+    positionId: string;
+    action: Mt5OrderAction;
+    symbol: string;
+    side: 'LONG' | 'SHORT';
+    lotSize: number;
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+  }) => Promise<Mt5OrderCommand | null>;
+
   apiFetch: (url: string, init?: RequestInit) => Promise<Response>;
   errorBanner: string | null;
   clearErrorBanner: () => void;
@@ -187,6 +224,21 @@ const loadInitialDrawingPrefs = (): DrawingToolbarPrefs => {
     drawingsHidden: false,
     showFavoritesBar: true,
   };
+};
+
+const DEFAULT_MT5_CONFIG: Mt5BridgeConfig = {
+  enabled: false,
+  mt5Login: '',
+  hasKey: false,
+  symbolSuffix: '',
+  magicNumber: 202605,
+  slippagePoints: 30,
+  executionMode: 'BRIDGE_EA',
+};
+
+const DEFAULT_MT5_TELEMETRY: Mt5AccountTelemetry = {
+  connected: false,
+  lastHeartbeatAt: null,
 };
 
 const TerminalContext = createContext<TerminalContextValue | null>(null);
@@ -241,6 +293,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const [activityHistory, setActivityHistory] = useState<TerminalActivityEntry[]>([]);
   const [alerts, setAlerts] = useState<TerminalAlert[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [mt5Config, setMt5Config] = useState<Mt5BridgeConfig>(DEFAULT_MT5_CONFIG);
+  const [mt5Telemetry, setMt5Telemetry] = useState<Mt5AccountTelemetry>(DEFAULT_MT5_TELEMETRY);
+  const [mt5Orders, setMt5Orders] = useState<Mt5OrderCommand[]>([]);
 
   const watchlistsRef = useRef(watchlists);
   watchlistsRef.current = watchlists;
@@ -264,6 +319,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   activeSymbolRef.current = activeSymbol;
   const notifSettingsRef = useRef(notificationSettings);
   notifSettingsRef.current = notificationSettings;
+  const mt5ConfigRef = useRef(mt5Config);
+  mt5ConfigRef.current = mt5Config;
+  const mt5OrdersRef = useRef(mt5Orders);
+  mt5OrdersRef.current = mt5Orders;
 
   const lastSyncedDrawingsRef = useRef<DrawingObject[]>([]);
   const drawingSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -312,6 +371,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       watchlists: watchlistsRef.current,
       alerts: alertsRef.current,
       notifications: notificationsRef.current,
+      mt5Bridge: mt5ConfigRef.current.mt5Login
+        ? sanitizeMt5BridgeForCloud(mt5ConfigRef.current)
+        : undefined,
     };
   }, []);
 
@@ -476,6 +538,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     setWatchlists(ws.watchlists);
     setAlerts(ws.alerts);
     setNotifications(ws.notifications);
+    if (ws.mt5Bridge) {
+      setMt5Config((prev) => ({
+        ...prev,
+        enabled: Boolean(ws.mt5Bridge?.enabled),
+        mt5Login: ws.mt5Bridge?.mt5Login || prev.mt5Login,
+        symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prev.symbolSuffix,
+        magicNumber: ws.mt5Bridge?.magicNumber ?? prev.magicNumber,
+        slippagePoints: ws.mt5Bridge?.slippagePoints ?? prev.slippagePoints,
+        executionMode: ws.mt5Bridge?.executionMode || prev.executionMode,
+        metaApiAccountId: ws.mt5Bridge?.metaApiAccountId ?? prev.metaApiAccountId,
+      }));
+    }
   }, []);
 
   // Initial load + Firebase Google Auth listener + Firestore live sync + 1s Quotes & News poll
@@ -532,7 +606,29 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           setPositions(boot.positions);
           setChatThreads(boot.chatThreads);
           setActivityHistory(boot.activityHistory);
+          if (boot.mt5Orders.length > 0) {
+            setMt5Orders(boot.mt5Orders);
+          }
           setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
+
+          // Also refresh MT5 server key status + live telemetry
+          apiFetch('/api/mt5/config')
+            .then(async (res) => {
+              if (!res.ok) return;
+              const d = await safeParseJson(res);
+              if (d?.config) {
+                setMt5Config((prev) => ({
+                  ...d.config,
+                  // If cloud synced login differs or backend is fresh, keep server hasKey truth
+                  mt5Login: d.config.mt5Login || prev.mt5Login,
+                }));
+              }
+              if (d?.telemetry) setMt5Telemetry(d.telemetry);
+              if (Array.isArray(d?.orders) && d.orders.length > 0) {
+                setMt5Orders(d.orders);
+              }
+            })
+            .catch(() => {});
 
           cloudUnsubRef.current = subscribeUserCloudWorkspace(fbUser.uid, {
             fallbackWorkspace: boot.workspace,
@@ -557,6 +653,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             },
             onActivityHistory: (entries) => {
               setActivityHistory(entries);
+            },
+            onMt5Orders: (orders) => {
+              setMt5Orders((prev) => {
+                // Keep live backend statuses merged with cloud order receipts
+                const serverMap = new Map(prev.map((o) => [o.id, o]));
+                return orders.map((c) => serverMap.get(c.id) || c);
+              });
             },
             onError: (msg) => {
               setCloudSyncStatus({ status: 'error', lastSyncedAt: null, errorMessage: msg });
@@ -975,6 +1078,169 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, logActivity]
   );
 
+  const refreshMt5Status = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/mt5/config');
+      if (!res.ok) return;
+      const data = await safeParseJson(res);
+      if (data?.config) {
+        mt5ConfigRef.current = data.config;
+        setMt5Config(data.config);
+      }
+      if (data?.telemetry) setMt5Telemetry(data.telemetry);
+      if (Array.isArray(data?.orders)) {
+        const prevMap = new Map(mt5OrdersRef.current.map((o) => [o.id, o]));
+        const incoming = data.orders as Mt5OrderCommand[];
+        const uid = firebaseUidRef.current;
+        for (const o of incoming) {
+          const old = prevMap.get(o.id);
+          if (old && old.status !== o.status && (o.status === 'EXECUTED' || o.status === 'FAILED')) {
+            if (uid) {
+              syncMt5OrderToCloud(uid, o).catch(() => {});
+            }
+            const notif: AppNotification = {
+              id: `notif_mt5ack_${Date.now()}_${o.id}`,
+              title:
+                o.status === 'EXECUTED'
+                  ? `MT5 Terbuka: ${o.action} ${o.symbol}`
+                  : `MT5 Gagal: ${o.action} ${o.symbol}`,
+              body: o.mt5Ticket ? `Ticket #${o.mt5Ticket} · ${o.brokerMessage || ''}` : o.brokerMessage || '',
+              severity: o.status === 'EXECUTED' ? 'success' : 'critical',
+              createdAt: new Date().toISOString(),
+              read: false,
+            };
+            setNotifications((prev) => [notif, ...prev].slice(0, 100));
+          }
+        }
+        setMt5Orders(incoming);
+      }
+    } catch {
+      // ignore transient MT5 poll errors
+    }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    void refreshMt5Status();
+  }, [refreshMt5Status, authToken]);
+
+  const hasPendingMt5Orders = mt5Orders.some((o) => o.status === 'PENDING' || o.status === 'SENT');
+  useEffect(() => {
+    if (nav !== 'mt5' && !hasPendingMt5Orders) return;
+    const t = setInterval(() => {
+      void refreshMt5Status();
+    }, 2500);
+    return () => clearInterval(t);
+  }, [nav, hasPendingMt5Orders, refreshMt5Status]);
+
+  const saveMt5Config = useCallback(
+    async (payload: {
+      enabled: boolean;
+      mt5Login: string;
+      mt5Key?: string;
+      symbolSuffix?: string;
+      magicNumber?: number;
+      slippagePoints?: number;
+      executionMode?: 'BRIDGE_EA' | 'METAAPI_CLOUD';
+      metaApiAccountId?: string;
+    }): Promise<Mt5BridgeConfig> => {
+      const res = await apiFetch('/api/mt5/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      const data = await safeParseJson(res);
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal menyimpan konfigurasi MT5.');
+      }
+      mt5ConfigRef.current = data.config;
+      setMt5Config(data.config);
+      if (data.telemetry) setMt5Telemetry(data.telemetry);
+
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        syncWorkspacePatchToCloud(uid, {
+          mt5Bridge: sanitizeMt5BridgeForCloud(data.config),
+        }).catch(() => {});
+      }
+
+      logActivity({
+        category: 'ENTRY',
+        action: data.config.enabled ? `MT5 Sync Aktif (${data.config.mt5Login})` : 'MT5 Sync Nonaktif',
+        detail: `Login MT5 ${data.config.mt5Login} · Mode ${data.config.executionMode}`,
+      });
+
+      return data.config as Mt5BridgeConfig;
+    },
+    [apiFetch, logActivity]
+  );
+
+  const disconnectMt5 = useCallback(async () => {
+    const res = await apiFetch('/api/mt5/config', { method: 'DELETE' });
+    const data = await safeParseJson(res);
+    if (res.ok && data?.config) {
+      mt5ConfigRef.current = data.config;
+      setMt5Config(data.config);
+      if (data.telemetry) setMt5Telemetry(data.telemetry);
+    } else {
+      mt5ConfigRef.current = DEFAULT_MT5_CONFIG;
+      setMt5Config(DEFAULT_MT5_CONFIG);
+      setMt5Telemetry(DEFAULT_MT5_TELEMETRY);
+    }
+    const uid = firebaseUidRef.current;
+    if (uid) {
+      syncWorkspacePatchToCloud(uid, {
+        mt5Bridge: sanitizeMt5BridgeForCloud(DEFAULT_MT5_CONFIG),
+      }).catch(() => {});
+    }
+  }, [apiFetch]);
+
+  const dispatchMt5Order = useCallback(
+    async (payload: {
+      positionId: string;
+      action: Mt5OrderAction;
+      symbol: string;
+      side: 'LONG' | 'SHORT';
+      lotSize: number;
+      entryPrice: number;
+      stopLoss: number;
+      takeProfit: number;
+    }): Promise<Mt5OrderCommand | null> => {
+      if (!mt5ConfigRef.current.enabled || !mt5ConfigRef.current.hasKey) {
+        return null;
+      }
+      const res = await apiFetch('/api/mt5/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await safeParseJson(res);
+      if (!res.ok) {
+        setErrorBanner(data.error || 'Gagal mengirim sinyal ke MT5');
+        return null;
+      }
+      const order = data.order as Mt5OrderCommand;
+      setMt5Orders((prev) => [order, ...prev.filter((o) => o.id !== order.id)].slice(0, 100));
+
+      const uid = firebaseUidRef.current;
+      if (uid) {
+        syncMt5OrderToCloud(uid, order).catch(() => {});
+      }
+
+      const notif: AppNotification = {
+        id: `notif_mt5q_${Date.now()}_${order.id}`,
+        title: `Sinyal MT5: ${order.action} ${order.symbol} (${order.side})`,
+        body:
+          order.status === 'EXECUTED'
+            ? `Tereksekusi #${order.mt5Ticket || ''} · ${order.lotSize} lot`
+            : `Login ${order.mt5Login} · ${order.lotSize} lot (${order.status})`,
+        severity: order.status === 'FAILED' ? 'critical' : 'info',
+        createdAt: new Date().toISOString(),
+        read: false,
+      };
+      setNotifications((prev) => [notif, ...prev].slice(0, 100));
+      return order;
+    },
+    [apiFetch]
+  );
+
   const savePositions = useCallback(
     async (next: PortfolioPosition[]) => {
       const prev = positionsRef.current;
@@ -1002,6 +1268,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           detail: `${created.lotSize} lot @ ${created.entryPrice} (SL ${created.stopLoss} · TP ${created.takeProfit})`,
           symbol: created.symbol,
         });
+        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+          void dispatchMt5Order({
+            positionId: created.id,
+            action: 'OPEN',
+            symbol: created.symbol,
+            side: created.side,
+            lotSize: created.lotSize,
+            entryPrice: created.entryPrice,
+            stopLoss: created.stopLoss,
+            takeProfit: created.takeProfit,
+          });
+        }
       } else if (closed) {
         const realized = calculatePositionPnL(closed, closed.closePrice ?? closed.entryPrice);
         const sign = realized >= 0 ? '+' : '-';
@@ -1011,6 +1289,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           detail: `Ditutup @ ${closed.closePrice ?? closed.entryPrice} (${sign}$${Math.abs(realized).toLocaleString()})`,
           symbol: closed.symbol,
         });
+        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+          void dispatchMt5Order({
+            positionId: closed.id,
+            action: 'CLOSE',
+            symbol: closed.symbol,
+            side: closed.side,
+            lotSize: closed.lotSize,
+            entryPrice: closed.closePrice ?? closed.entryPrice,
+            stopLoss: closed.stopLoss,
+            takeProfit: closed.takeProfit,
+          });
+        }
       } else if (editedSlTp) {
         logActivity({
           category: 'ENTRY',
@@ -1018,6 +1308,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           detail: `${editedSlTp.lotSize} lot · SL ${editedSlTp.stopLoss} · TP ${editedSlTp.takeProfit}`,
           symbol: editedSlTp.symbol,
         });
+        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+          void dispatchMt5Order({
+            positionId: editedSlTp.id,
+            action: 'MODIFY_SLTP',
+            symbol: editedSlTp.symbol,
+            side: editedSlTp.side,
+            lotSize: editedSlTp.lotSize,
+            entryPrice: editedSlTp.entryPrice,
+            stopLoss: editedSlTp.stopLoss,
+            takeProfit: editedSlTp.takeProfit,
+          });
+        }
       }
 
       const uid = firebaseUidRef.current;
@@ -1030,7 +1332,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ positions: next }),
       }).catch(() => {});
     },
-    [apiFetch, logActivity]
+    [apiFetch, dispatchMt5Order, logActivity]
   );
 
   // Automatic SL / TP execution watcher on live market ticks for user-opened positions
@@ -1238,6 +1540,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         interpretCalendarEvent,
         timezone,
         setTimezone,
+        mt5Config,
+        mt5Telemetry,
+        mt5Orders,
+        refreshMt5Status,
+        saveMt5Config,
+        disconnectMt5,
+        dispatchMt5Order,
         apiFetch,
         errorBanner,
         clearErrorBanner: () => setErrorBanner(null),

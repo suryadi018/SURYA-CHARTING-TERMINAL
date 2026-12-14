@@ -2,6 +2,10 @@ import type {
   ActivityCategory,
   ChatThread,
   DrawingObject,
+  Mt5BridgeConfig,
+  Mt5OrderAction,
+  Mt5OrderCommand,
+  Mt5OrderStatus,
   PortfolioPosition,
   TerminalActivityEntry,
 } from '../types/terminal';
@@ -201,6 +205,71 @@ export function deserializeActivityFromCloud(docData: Record<string, unknown>): 
     ...(rest as unknown as TerminalActivityEntry),
     id: String(docData.id || ''),
     createdAt: typeof createdAtIso === 'string' ? createdAtIso : new Date().toISOString(),
+  };
+}
+
+export function sanitizeMt5BridgeForCloud(cfg: Partial<Mt5BridgeConfig>): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    enabled: Boolean(cfg.enabled),
+    mt5Login: String(cfg.mt5Login || '').slice(0, 32),
+    symbolSuffix: String(cfg.symbolSuffix || '').slice(0, 16),
+    magicNumber: Number.isFinite(Number(cfg.magicNumber)) ? Math.trunc(Number(cfg.magicNumber)) : 202605,
+    slippagePoints: Number.isFinite(Number(cfg.slippagePoints)) ? Math.trunc(Number(cfg.slippagePoints)) : 30,
+    executionMode: cfg.executionMode === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA',
+  };
+  if (typeof cfg.metaApiAccountId === 'string' && cfg.metaApiAccountId.trim()) {
+    out.metaApiAccountId = cfg.metaApiAccountId.trim().slice(0, 80);
+  }
+  return out;
+}
+
+export function sanitizeMt5OrderForCloud(order: Mt5OrderCommand, ownerId: string): Record<string, unknown> {
+  const safeId = sanitizeDocId(order.id, 'mt5o');
+  const safePosId = sanitizeDocId(order.positionId, 'pos');
+  const validActions: Mt5OrderAction[] = ['OPEN', 'MODIFY_SLTP', 'CLOSE'];
+  const validStatuses: Mt5OrderStatus[] = ['PENDING', 'SENT', 'EXECUTED', 'FAILED'];
+  const out: Record<string, unknown> = {
+    ownerId,
+    id: safeId,
+    positionId: safePosId,
+    mt5Login: String(order.mt5Login || '0').slice(0, 32) || '0',
+    action: validActions.includes(order.action) ? order.action : 'OPEN',
+    symbol: String(order.symbol || 'XAUUSD').slice(0, 32),
+    side: order.side === 'SHORT' ? 'SHORT' : 'LONG',
+    lotSize: Number(order.lotSize) > 0 ? Number(order.lotSize) : 0.01,
+    entryPrice: Number(order.entryPrice) >= 0 ? Number(order.entryPrice) : 0,
+    stopLoss: Number(order.stopLoss) >= 0 ? Number(order.stopLoss) : 0,
+    takeProfit: Number(order.takeProfit) >= 0 ? Number(order.takeProfit) : 0,
+    status: validStatuses.includes(order.status) ? order.status : 'PENDING',
+    createdAtIso: String(order.createdAt || new Date().toISOString()).slice(0, 64),
+    updatedAtIso: String(order.updatedAt || new Date().toISOString()).slice(0, 64),
+  };
+  if (typeof order.mt5Ticket === 'number' && Number.isFinite(order.mt5Ticket)) {
+    out.mt5Ticket = Math.trunc(order.mt5Ticket);
+  }
+  if (typeof order.executedPrice === 'number' && Number.isFinite(order.executedPrice)) {
+    out.executedPrice = order.executedPrice;
+  }
+  if (typeof order.brokerMessage === 'string' && order.brokerMessage.trim()) {
+    out.brokerMessage = order.brokerMessage.trim().slice(0, 300);
+  }
+  return out;
+}
+
+export function deserializeMt5OrderFromCloud(docData: Record<string, unknown>): Mt5OrderCommand {
+  const {
+    ownerId: _ownerId,
+    createdAt: _tsCreate,
+    updatedAt: _tsUpdate,
+    createdAtIso,
+    updatedAtIso,
+    ...rest
+  } = docData;
+  return {
+    ...(rest as unknown as Mt5OrderCommand),
+    id: String(docData.id || ''),
+    createdAt: typeof createdAtIso === 'string' ? createdAtIso : new Date().toISOString(),
+    updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : new Date().toISOString(),
   };
 }
 

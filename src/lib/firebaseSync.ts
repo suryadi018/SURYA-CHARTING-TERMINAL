@@ -20,6 +20,7 @@ import {
   deserializeActivityFromCloud,
   deserializeChatThreadFromCloud,
   deserializeDrawingFromCloud,
+  deserializeMt5OrderFromCloud,
   deserializePositionFromCloud,
   detectDeviceLabel,
   diffDrawingsForCloud,
@@ -30,6 +31,8 @@ import {
   sanitizeChatThreadForCloud,
   sanitizeDocId,
   sanitizeDrawingForCloud,
+  sanitizeMt5BridgeForCloud,
+  sanitizeMt5OrderForCloud,
   sanitizePositionForCloud,
   stripUndefinedDeep,
 } from './cloudSyncUtils';
@@ -39,6 +42,8 @@ import type {
   ChatThread,
   DrawingObject,
   DrawingToolbarPrefs,
+  Mt5BridgeConfig,
+  Mt5OrderCommand,
   PortfolioPosition,
   SavedChartLayout,
   SubscriptionTier,
@@ -132,16 +137,19 @@ export interface CloudWorkspaceSnapshot {
   watchlists: Watchlist[];
   alerts: TerminalAlert[];
   notifications: AppNotification[];
+  mt5Bridge?: Partial<Mt5BridgeConfig>;
 }
 
 const cloudSyncedDrawingIds = new Set<string>();
 const cloudSyncedPositionIds = new Set<string>();
 const cloudSyncedThreadIds = new Set<string>();
+const cloudSyncedMt5OrderIds = new Set<string>();
 
 export function resetCloudSyncTrackers() {
   cloudSyncedDrawingIds.clear();
   cloudSyncedPositionIds.clear();
   cloudSyncedThreadIds.clear();
+  cloudSyncedMt5OrderIds.clear();
 }
 
 function buildSanitizedRootPayload(uid: string, state: CloudWorkspaceSnapshot) {
@@ -167,6 +175,9 @@ function buildSanitizedRootPayload(uid: string, state: CloudWorkspaceSnapshot) {
   };
   if (state.profile.avatarUrl) {
     root.avatarUrl = state.profile.avatarUrl.slice(0, 500);
+  }
+  if (state.mt5Bridge) {
+    root.mt5Bridge = sanitizeMt5BridgeForCloud(state.mt5Bridge);
   }
   return root;
 }
@@ -230,6 +241,10 @@ function parseRootDoc(
     notifications: Array.isArray(data.notifications)
       ? (data.notifications as AppNotification[])
       : fallback.notifications,
+    mt5Bridge:
+      data.mt5Bridge && typeof data.mt5Bridge === 'object'
+        ? (data.mt5Bridge as Partial<Mt5BridgeConfig>)
+        : fallback.mt5Bridge,
   };
 }
 
@@ -245,6 +260,7 @@ export async function bootstrapCloudWorkspace(
   positions: PortfolioPosition[];
   chatThreads: ChatThread[];
   activityHistory: TerminalActivityEntry[];
+  mt5Orders: Mt5OrderCommand[];
   isNewCloudAccount: boolean;
 }> {
   if (!auth.currentUser || auth.currentUser.uid !== uid) {
@@ -299,13 +315,15 @@ export async function bootstrapCloudWorkspace(
   let cloudPositions: PortfolioPosition[] = [];
   let cloudThreads: ChatThread[] = [];
   let cloudActivities: TerminalActivityEntry[] = [];
+  let cloudMt5Orders: Mt5OrderCommand[] = [];
 
   try {
-    const [dSnap, pSnap, tSnap, aSnap] = await Promise.all([
+    const [dSnap, pSnap, tSnap, aSnap, mSnap] = await Promise.all([
       getDocs(query(collection(db, 'users', uid, 'drawings'), where('ownerId', '==', uid), limit(300))),
       getDocs(query(collection(db, 'users', uid, 'positions'), where('ownerId', '==', uid), limit(250))),
       getDocs(query(collection(db, 'users', uid, 'chatThreads'), where('ownerId', '==', uid), limit(50))),
       getDocs(query(collection(db, 'users', uid, 'activityHistory'), where('ownerId', '==', uid), limit(150))),
+      getDocs(query(collection(db, 'users', uid, 'mt5Orders'), where('ownerId', '==', uid), limit(100))),
     ]);
 
     cloudSyncedDrawingIds.clear();
@@ -330,6 +348,14 @@ export async function bootstrapCloudWorkspace(
 
     cloudActivities = aSnap.docs
       .map((d) => deserializeActivityFromCloud(d.data()))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    cloudSyncedMt5OrderIds.clear();
+    cloudMt5Orders = mSnap.docs
+      .map((d) => {
+        cloudSyncedMt5OrderIds.add(d.id);
+        return deserializeMt5OrderFromCloud(d.data());
+      })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, drawingsPath);
@@ -394,6 +420,7 @@ export async function bootstrapCloudWorkspace(
     positions: mergedPositionsRes.merged,
     chatThreads: mergedThreads,
     activityHistory: cloudActivities,
+    mt5Orders: cloudMt5Orders,
     isNewCloudAccount: !isExisting,
   };
 }
@@ -405,6 +432,7 @@ export interface CloudSubscriptionsCallbacks {
   onPositions: (positions: PortfolioPosition[]) => void;
   onChatThreads: (threads: ChatThread[]) => void;
   onActivityHistory: (entries: TerminalActivityEntry[]) => void;
+  onMt5Orders?: (orders: Mt5OrderCommand[]) => void;
   onError: (message: string) => void;
 }
 
@@ -503,6 +531,28 @@ export function subscribeUserCloudWorkspace(
       }
     )
   );
+
+  if (callbacks.onMt5Orders) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'users', uid, 'mt5Orders'), where('ownerId', '==', uid), limit(100)),
+        (snap) => {
+          cloudSyncedMt5OrderIds.clear();
+          const items = snap.docs
+            .map((d) => {
+              cloudSyncedMt5OrderIds.add(d.id);
+              return deserializeMt5OrderFromCloud(d.data());
+            })
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          callbacks.onMt5Orders?.(items);
+        },
+        (err) => {
+          callbacks.onError(err.message);
+          handleFirestoreError(err, OperationType.LIST, `users/${uid}/mt5Orders`);
+        }
+      )
+    );
+  }
 
   return () => {
     for (const u of unsubs) u();
@@ -689,5 +739,35 @@ export async function deleteActivityEntryFromCloud(uid: string, entryId: string)
     await deleteDoc(doc(db, 'users', uid, 'activityHistory', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncMt5OrderToCloud(uid: string, order: Mt5OrderCommand): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const safeId = sanitizeDocId(order.id, 'mt5o');
+  const path = `users/${uid}/mt5Orders/${safeId}`;
+  const sanitized = sanitizeMt5OrderForCloud(order, uid);
+  try {
+    const ref = doc(db, 'users', uid, 'mt5Orders', safeId);
+    if (cloudSyncedMt5OrderIds.has(safeId)) {
+      const updatePatch: Record<string, unknown> = {
+        status: sanitized.status,
+        updatedAtIso: sanitized.updatedAtIso,
+        updatedAt: serverTimestamp(),
+      };
+      if (sanitized.mt5Ticket !== undefined) updatePatch.mt5Ticket = sanitized.mt5Ticket;
+      if (sanitized.executedPrice !== undefined) updatePatch.executedPrice = sanitized.executedPrice;
+      if (sanitized.brokerMessage !== undefined) updatePatch.brokerMessage = sanitized.brokerMessage;
+      await updateDoc(ref, updatePatch);
+    } else {
+      cloudSyncedMt5OrderIds.add(safeId);
+      await setDoc(ref, {
+        ...sanitized,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }

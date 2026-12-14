@@ -6,6 +6,9 @@ import type {
   ChartAppearance,
   ChatThread,
   DrawingObject,
+  Mt5AccountTelemetry,
+  Mt5BridgeConfig,
+  Mt5OrderCommand,
   PortfolioPosition,
   SavedChartLayout,
   SubscriptionTier,
@@ -19,6 +22,20 @@ export interface StoredUser extends UserProfile {
   passwordHash: string;
   passwordSalt: string;
   resetCode?: string;
+}
+
+export interface StoredMt5Config {
+  enabled: boolean;
+  mt5Login: string;
+  secretHash: string;
+  secretSalt: string;
+  keyHint: string;
+  symbolSuffix: string;
+  magicNumber: number;
+  slippagePoints: number;
+  executionMode: 'BRIDGE_EA' | 'METAAPI_CLOUD';
+  metaApiAccountId?: string;
+  updatedAt?: string;
 }
 
 export interface UserWorkspace {
@@ -38,6 +55,9 @@ export interface UserWorkspace {
     telegramEnabled: boolean;
     telegramChatId: string;
   };
+  mt5Config: StoredMt5Config;
+  mt5Telemetry: Mt5AccountTelemetry;
+  mt5Orders: Mt5OrderCommand[];
 }
 
 interface StoreData {
@@ -223,6 +243,47 @@ function createDefaultWorkspace(): UserWorkspace {
       telegramEnabled: false,
       telegramChatId: '',
     },
+    mt5Config: createDefaultMt5Config(),
+    mt5Telemetry: createDefaultMt5Telemetry(),
+    mt5Orders: [],
+  };
+}
+
+export function createDefaultMt5Config(): StoredMt5Config {
+  return {
+    enabled: false,
+    mt5Login: '',
+    secretHash: '',
+    secretSalt: '',
+    keyHint: '',
+    symbolSuffix: '',
+    magicNumber: 202605,
+    slippagePoints: 30,
+    executionMode: 'BRIDGE_EA',
+    metaApiAccountId: '',
+  };
+}
+
+export function createDefaultMt5Telemetry(): Mt5AccountTelemetry {
+  return {
+    connected: false,
+    lastHeartbeatAt: null,
+    metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim()),
+  };
+}
+
+export function sanitizeMt5Config(cfg?: StoredMt5Config | null): Mt5BridgeConfig {
+  const c = cfg || createDefaultMt5Config();
+  return {
+    enabled: Boolean(c.enabled),
+    mt5Login: c.mt5Login || '',
+    hasKey: Boolean(c.secretHash && c.secretSalt),
+    keyHint: c.keyHint || undefined,
+    symbolSuffix: c.symbolSuffix || '',
+    magicNumber: Number.isFinite(c.magicNumber) ? c.magicNumber : 202605,
+    slippagePoints: Number.isFinite(c.slippagePoints) ? c.slippagePoints : 30,
+    executionMode: c.executionMode === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA',
+    metaApiAccountId: c.metaApiAccountId || undefined,
   };
 }
 
@@ -457,12 +518,54 @@ export function completePasswordReset(email: string, code: string, newPassword: 
 }
 
 export function getWorkspace(userId: string): UserWorkspace {
+  let dirty = false;
   if (!store.workspaces[userId]) {
     store.workspaces[userId] = createDefaultWorkspace();
-    saveStore();
-  } else if (!store.workspaces[userId].chartAppearance) {
-    store.workspaces[userId].chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+    dirty = true;
+  } else {
+    const ws = store.workspaces[userId];
+    if (!ws.chartAppearance) {
+      ws.chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+      dirty = true;
+    }
+    if (!ws.mt5Config) {
+      ws.mt5Config = createDefaultMt5Config();
+      dirty = true;
+    }
+    if (!ws.mt5Telemetry) {
+      ws.mt5Telemetry = createDefaultMt5Telemetry();
+      dirty = true;
+    }
+    if (!Array.isArray(ws.mt5Orders)) {
+      ws.mt5Orders = [];
+      dirty = true;
+    }
+  }
+  if (dirty) {
     saveStore();
   }
   return store.workspaces[userId];
+}
+
+export function findWorkspaceByMt5Credentials(
+  mt5Login: string,
+  mt5Key: string
+): { uid: string; workspace: UserWorkspace } | null {
+  const cleanLogin = mt5Login.trim();
+  const cleanKey = mt5Key.trim();
+  if (!cleanLogin || !cleanKey) return null;
+
+  const entries = Object.entries(store.workspaces).sort(([, a], [, b]) =>
+    String(b.mt5Config?.updatedAt || '').localeCompare(String(a.mt5Config?.updatedAt || ''))
+  );
+
+  for (const [uid, ws] of entries) {
+    const cfg = ws.mt5Config;
+    if (!cfg || !cfg.enabled || !cfg.secretHash || !cfg.secretSalt) continue;
+    if (cfg.mt5Login !== cleanLogin) continue;
+    if (verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt)) {
+      return { uid, workspace: ws };
+    }
+  }
+  return null;
 }

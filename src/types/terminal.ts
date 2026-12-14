@@ -451,6 +451,54 @@ export interface CloudSyncStatus {
   errorMessage?: string;
 }
 
+export interface Mt5BridgeConfig {
+  enabled: boolean;
+  mt5Login: string;
+  hasKey: boolean;
+  keyHint?: string;
+  symbolSuffix: string;
+  magicNumber: number;
+  slippagePoints: number;
+  executionMode: 'BRIDGE_EA' | 'METAAPI_CLOUD';
+  metaApiAccountId?: string;
+}
+
+export interface Mt5AccountTelemetry {
+  connected: boolean;
+  lastHeartbeatAt: string | null;
+  brokerServer?: string;
+  accountName?: string;
+  currency?: string;
+  balance?: number;
+  equity?: number;
+  marginFree?: number;
+  openPositionsCount?: number;
+  terminalVersion?: string;
+  metaApiConfigured?: boolean;
+}
+
+export type Mt5OrderAction = 'OPEN' | 'MODIFY_SLTP' | 'CLOSE';
+export type Mt5OrderStatus = 'PENDING' | 'SENT' | 'EXECUTED' | 'FAILED';
+
+export interface Mt5OrderCommand {
+  id: string;
+  positionId: string;
+  mt5Login: string;
+  action: Mt5OrderAction;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  lotSize: number;
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  status: Mt5OrderStatus;
+  mt5Ticket?: number;
+  executedPrice?: number;
+  brokerMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type NavSection =
   | 'overview'
   | 'chart'
@@ -460,6 +508,7 @@ export type NavSection =
   | 'intelligence'
   | 'ai_assistant'
   | 'portfolio'
+  | 'mt5'
   | 'alerts'
   | 'settings';
 

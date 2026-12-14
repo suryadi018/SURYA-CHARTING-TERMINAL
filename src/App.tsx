@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Globe,
   LayoutDashboard,
+  Link2,
   Menu,
   Newspaper,
   Settings,
@@ -27,6 +28,7 @@ import { CalendarView } from './components/CalendarView';
 import { IntelligenceView } from './components/IntelligenceView';
 import { SuryaAiView } from './components/SuryaAiView';
 import { PortfolioView } from './components/PortfolioView';
+import { Mt5BridgeView } from './components/Mt5BridgeView';
 import { AlertsView } from './components/AlertsView';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
@@ -41,6 +43,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: 'intelligence', label: 'Market Intelligence', icon: <Globe className="w-4 h-4" /> },
   { id: 'ai_assistant', label: 'AI Assistant', icon: <Sparkles className="w-4 h-4" /> },
   { id: 'portfolio', label: 'Portfolio', icon: <Briefcase className="w-4 h-4" /> },
+  { id: 'mt5', label: 'MT5 Auto-Sync', icon: <Link2 className="w-4 h-4" /> },
   { id: 'alerts', label: 'Alerts', icon: <Bell className="w-4 h-4" /> },
   { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
 ];
@@ -54,6 +57,8 @@ function TerminalShell() {
     isGuest,
     setAuthModalOpen,
     notifications,
+    mt5Config,
+    mt5Telemetry,
     errorBanner,
     clearErrorBanner,
   } = useTerminal();
@@ -62,6 +67,7 @@ function TerminalShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const mt5Active = Boolean(mt5Config.enabled && mt5Config.hasKey);
   const currentNavLabel = NAV_ITEMS.find((n) => n.id === nav)?.label || 'Overview';
 
   return (
@@ -104,6 +110,13 @@ function TerminalShell() {
                 {!collapsed && <span className="truncate">{item.label}</span>}
                 {!collapsed && item.id === 'alerts' && unreadCount > 0 && (
                   <span className="ml-auto font-mono text-[10px] text-amber-400">{unreadCount}</span>
+                )}
+                {!collapsed && item.id === 'mt5' && mt5Active && (
+                  <span
+                    className={`ml-auto w-2 h-2 rounded-full ${
+                      mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
                 )}
               </button>
             );
@@ -150,6 +163,13 @@ function TerminalShell() {
                   <span>{item.label}</span>
                   {item.id === 'alerts' && unreadCount > 0 && (
                     <span className="ml-auto font-mono text-[10px] text-amber-400">{unreadCount}</span>
+                  )}
+                  {item.id === 'mt5' && mt5Active && (
+                    <span
+                      className={`ml-auto w-2 h-2 rounded-full ${
+                        mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
+                    />
                   )}
                 </button>
               ))}
@@ -239,6 +259,7 @@ function TerminalShell() {
           {nav === 'intelligence' && <IntelligenceView />}
           {nav === 'ai_assistant' && <SuryaAiView />}
           {nav === 'portfolio' && <PortfolioView />}
+          {nav === 'mt5' && <Mt5BridgeView />}
           {nav === 'alerts' && <AlertsView />}
           {nav === 'settings' && <SettingsView />}
         </main>
@@ -276,7 +297,7 @@ function TerminalShell() {
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           className={`flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
-            ['market_watch', 'macro_radar', 'calendar', 'intelligence', 'alerts', 'settings'].includes(nav)
+            ['market_watch', 'macro_radar', 'calendar', 'intelligence', 'mt5', 'alerts', 'settings'].includes(nav)
               ? 'text-amber-400'
               : 'text-slate-400 hover:text-slate-200'
           }`}
