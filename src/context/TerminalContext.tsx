@@ -539,16 +539,21 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     setAlerts(ws.alerts);
     setNotifications(ws.notifications);
     if (ws.mt5Bridge) {
-      setMt5Config((prev) => ({
-        ...prev,
-        enabled: Boolean(ws.mt5Bridge?.enabled),
-        mt5Login: ws.mt5Bridge?.mt5Login || prev.mt5Login,
-        symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prev.symbolSuffix,
-        magicNumber: ws.mt5Bridge?.magicNumber ?? prev.magicNumber,
-        slippagePoints: ws.mt5Bridge?.slippagePoints ?? prev.slippagePoints,
-        executionMode: ws.mt5Bridge?.executionMode || prev.executionMode,
-        metaApiAccountId: ws.mt5Bridge?.metaApiAccountId ?? prev.metaApiAccountId,
-      }));
+      setMt5Config((prev) => {
+        const next: Mt5BridgeConfig = {
+          ...prev,
+          enabled: Boolean(ws.mt5Bridge?.enabled),
+          mt5Login: ws.mt5Bridge?.mt5Login || prev.mt5Login,
+          symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prev.symbolSuffix,
+          magicNumber: ws.mt5Bridge?.magicNumber ?? prev.magicNumber,
+          slippagePoints: ws.mt5Bridge?.slippagePoints ?? prev.slippagePoints,
+          executionMode: ws.mt5Bridge?.executionMode || prev.executionMode,
+          metaApiAccountId: ws.mt5Bridge?.metaApiAccountId ?? prev.metaApiAccountId,
+        };
+        if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+        mt5ConfigRef.current = next;
+        return next;
+      });
     }
   }, []);
 
@@ -1084,10 +1089,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) return;
       const data = await safeParseJson(res);
       if (data?.config) {
-        mt5ConfigRef.current = data.config;
-        setMt5Config(data.config);
+        setMt5Config((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(data.config)) return prev;
+          mt5ConfigRef.current = data.config;
+          return data.config;
+        });
       }
-      if (data?.telemetry) setMt5Telemetry(data.telemetry);
+      if (data?.telemetry) {
+        setMt5Telemetry((prev) =>
+          JSON.stringify(prev) === JSON.stringify(data.telemetry) ? prev : data.telemetry
+        );
+      }
       if (Array.isArray(data?.orders)) {
         const prevMap = new Map(mt5OrdersRef.current.map((o) => [o.id, o]));
         const incoming = data.orders as Mt5OrderCommand[];
@@ -1112,7 +1124,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             setNotifications((prev) => [notif, ...prev].slice(0, 100));
           }
         }
-        setMt5Orders(incoming);
+        setMt5Orders((prev) =>
+          JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+        );
       }
     } catch {
       // ignore transient MT5 poll errors

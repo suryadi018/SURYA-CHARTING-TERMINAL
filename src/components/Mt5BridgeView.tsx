@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -71,8 +71,21 @@ export function Mt5BridgeView() {
   const [eaFilename, setEaFilename] = useState('SBT_MT5_AutoBridge.mq5');
   const [showEaCode, setShowEaCode] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'ea' | null>(null);
+  const isFormDirtyRef = useRef(false);
+  const lastSyncedKeyRef = useRef('');
 
   useEffect(() => {
+    const remoteSignature = JSON.stringify({
+      mt5Login: mt5Config.mt5Login || '',
+      enabled: Boolean(mt5Config.enabled),
+      symbolSuffix: mt5Config.symbolSuffix || '',
+      magicNumber: mt5Config.magicNumber || 202605,
+      slippagePoints: mt5Config.slippagePoints || 30,
+      executionMode: mt5Config.executionMode || 'BRIDGE_EA',
+      metaApiAccountId: mt5Config.metaApiAccountId || '',
+    });
+    if (isFormDirtyRef.current || lastSyncedKeyRef.current === remoteSignature) return;
+    lastSyncedKeyRef.current = remoteSignature;
     setMt5Login(mt5Config.mt5Login || '');
     setEnabled(mt5Config.enabled);
     setSymbolSuffix(mt5Config.symbolSuffix || '');
@@ -114,6 +127,17 @@ export function Mt5BridgeView() {
         executionMode,
         metaApiAccountId: metaApiAccountId.trim() || undefined,
       });
+      isFormDirtyRef.current = false;
+      lastSyncedKeyRef.current = JSON.stringify({
+        mt5Login: saved.mt5Login || '',
+        enabled: Boolean(saved.enabled),
+        symbolSuffix: saved.symbolSuffix || '',
+        magicNumber: saved.magicNumber || 202605,
+        slippagePoints: saved.slippagePoints || 30,
+        executionMode: saved.executionMode || 'BRIDGE_EA',
+        metaApiAccountId: saved.metaApiAccountId || '',
+      });
+      setMt5Login(saved.mt5Login || '');
       setMt5Key('');
       setFeedback({
         type: 'ok',
@@ -136,7 +160,11 @@ export function Mt5BridgeView() {
     setDisconnecting(true);
     try {
       await disconnectMt5();
+      isFormDirtyRef.current = false;
+      lastSyncedKeyRef.current = '';
+      setMt5Login('');
       setMt5Key('');
+      setEnabled(false);
       setFeedback({
         type: 'ok',
         text: 'Koneksi MT5 Auto-Sync diputus dan kunci sinkronisasi telah dihapus.',
@@ -243,11 +271,18 @@ export function Mt5BridgeView() {
               <span className="text-slate-300 font-medium">Kode Login MT5</span>
               <input
                 type="text"
+                inputMode="text"
                 aria-label="Kode Login MT5"
                 value={mt5Login}
-                onChange={(e) => setMt5Login(e.target.value)}
+                onChange={(e) => {
+                  isFormDirtyRef.current = true;
+                  setMt5Login(e.target.value);
+                }}
                 placeholder="Contoh: 88990011"
                 autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 className="mt-1 w-full bg-[#131B2B] border border-slate-700 focus:border-amber-400 focus:outline-none rounded px-3 py-2 font-mono text-slate-100"
               />
               <span className="mt-1 block text-[10px] text-slate-500">
@@ -302,7 +337,10 @@ export function Mt5BridgeView() {
               type="checkbox"
               aria-label="Aktifkan Auto-Entry MT5"
               checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
+              onChange={(e) => {
+                isFormDirtyRef.current = true;
+                setEnabled(e.target.checked);
+              }}
               className="w-4 h-4 accent-amber-500 shrink-0"
             />
           </label>
@@ -325,7 +363,10 @@ export function Mt5BridgeView() {
                   <input
                     type="text"
                     value={symbolSuffix}
-                    onChange={(e) => setSymbolSuffix(e.target.value)}
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
+                      setSymbolSuffix(e.target.value);
+                    }}
                     placeholder="cth: m / .raw / c"
                     className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
                   />
@@ -336,7 +377,10 @@ export function Mt5BridgeView() {
                   <input
                     type="number"
                     value={magicNumber}
-                    onChange={(e) => setMagicNumber(e.target.value)}
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
+                      setMagicNumber(e.target.value);
+                    }}
                     className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
                   />
                 </label>
@@ -346,7 +390,10 @@ export function Mt5BridgeView() {
                   <input
                     type="number"
                     value={slippagePoints}
-                    onChange={(e) => setSlippagePoints(e.target.value)}
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
+                      setSlippagePoints(e.target.value);
+                    }}
                     className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
                   />
                 </label>
@@ -355,9 +402,10 @@ export function Mt5BridgeView() {
                   <span className="text-slate-400">Mode Eksekusi</span>
                   <select
                     value={executionMode}
-                    onChange={(e) =>
-                      setExecutionMode(e.target.value === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA')
-                    }
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
+                      setExecutionMode(e.target.value === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA');
+                    }}
                     className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
                   >
                     <option value="BRIDGE_EA">MT5 Bridge EA (Langsung di MT5 Desktop / VPS)</option>
@@ -373,7 +421,10 @@ export function Mt5BridgeView() {
                     <input
                       type="text"
                       value={metaApiAccountId}
-                      onChange={(e) => setMetaApiAccountId(e.target.value)}
+                      onChange={(e) => {
+                        isFormDirtyRef.current = true;
+                        setMetaApiAccountId(e.target.value);
+                      }}
                       placeholder="UUID MetaApi"
                       className="mt-1 w-full bg-[#131B2B] border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-100"
                     />
