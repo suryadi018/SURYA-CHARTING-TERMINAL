@@ -505,12 +505,14 @@ export function ChartPane({
     if (!container || initialChartBars.length === 0) return;
 
     const oscHeight = oscillatorIndicators.length > 0 ? 128 : 0;
-    const mainHeight = Math.max(280, height - oscHeight);
+    const measuredViewportH = viewportRef.current?.clientHeight || 0;
+    const mainHeight =
+      measuredViewportH >= 160 ? measuredViewportH : Math.max(180, height - oscHeight - 104);
 
     const gridLineStyle = toLwLineStyle(chartAppearance.gridStyle);
 
     const chart = createChart(container, {
-      width: container.clientWidth,
+      width: viewportRef.current?.clientWidth || container.clientWidth || 640,
       height: mainHeight,
       layout: {
         background: { type: ColorType.Solid, color: chartAppearance.background },
@@ -860,16 +862,23 @@ export function ChartPane({
     }
 
     const handleResize = () => {
-      if (mainContainerRef.current && mainContainerRef.current.clientWidth > 0) {
-        const w = mainContainerRef.current.clientWidth;
-        chart.applyOptions({ width: w });
-        setCanvasDims({ width: w, height: mainHeight });
+      const vp = viewportRef.current;
+      const mc = mainContainerRef.current;
+      if (!mc) return;
+      const w = Math.max(180, Math.floor(vp?.clientWidth || mc.clientWidth || 0));
+      const h = Math.max(180, Math.floor(vp?.clientHeight || mainHeight));
+      if (w > 0 && h > 0) {
+        chart.applyOptions({ width: w, height: h });
+        setCanvasDims((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
         syncOverlays(false);
       }
     };
-    setCanvasDims({ width: container.clientWidth || 900, height: mainHeight });
+    const initW = Math.max(180, Math.floor(viewportRef.current?.clientWidth || container.clientWidth || 900));
+    const initH = Math.max(180, Math.floor(viewportRef.current?.clientHeight || mainHeight));
+    setCanvasDims({ width: initW, height: initH });
     const ro = new ResizeObserver(handleResize);
-    if (mainContainerRef.current) ro.observe(mainContainerRef.current);
+    if (viewportRef.current) ro.observe(viewportRef.current);
+    else if (mainContainerRef.current) ro.observe(mainContainerRef.current);
     window.addEventListener('resize', handleResize);
 
     syncOverlays(false);
@@ -892,7 +901,7 @@ export function ChartPane({
       compareSeriesRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialChartBars, pane.chartType, pane.indicators, pane.timeframe, inst.decimals, height, oscillatorIndicators.length]);
+  }, [initialChartBars, pane.chartType, pane.indicators, pane.timeframe, inst.decimals, oscillatorIndicators.length]);
 
   // 2b. Attach / Update Compare Symbol Overlay Series without tearing down main chart
   useEffect(() => {
@@ -2235,11 +2244,16 @@ export function ChartPane({
 
   return (
     <div
-      className="flex flex-col border border-slate-800/90 rounded-lg overflow-hidden"
-      style={{ backgroundColor: chartAppearance.background }}
+      className={`flex flex-col overflow-hidden ${
+        isExpanded ? 'border-0 rounded-none' : 'border border-slate-800/90 rounded-lg'
+      }`}
+      style={{
+        backgroundColor: chartAppearance.background,
+        height: height ? `${height}px` : '100%',
+      }}
     >
-      {/* Pane Top Toolbar (2 compact rows on mobile, unified on desktop) */}
-      <div className="flex flex-col gap-1.5 px-2.5 sm:px-3 py-2 border-b border-slate-800/90 bg-[#0A0E17]">
+      {/* Pane Top Toolbar (compact single-row scrollable on phones, unified on desktop/iPad) */}
+      <div className="shrink-0 flex flex-col gap-1 px-2 sm:px-3 py-1.5 border-b border-slate-800/90 bg-[#0A0E17]">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <span className="hidden sm:flex w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/60 items-center justify-center text-[10px] font-mono font-bold text-amber-300 shrink-0">
@@ -2469,7 +2483,7 @@ export function ChartPane({
       {/* Main Chart Viewport with TradingView Legend, Bid/Ask Box, Floating Toolbar, Favorites Bar, Dual Watermark & SVG Drawings */}
       <div
         ref={viewportRef}
-        className="relative w-full select-none"
+        className="relative flex-1 min-h-0 w-full select-none overflow-hidden"
         data-testid={`chart-canvas-${pane.symbol}`}
         onMouseMove={handleViewportMouseMove}
         onMouseUp={handleViewportMouseUp}
@@ -2765,7 +2779,7 @@ export function ChartPane({
 
         <div
           ref={mainContainerRef}
-          className="w-full"
+          className="w-full h-full"
           onMouseDown={(e) => {
             canvasDownPxRef.current = { x: e.clientX, y: e.clientY };
           }}
@@ -2788,7 +2802,10 @@ export function ChartPane({
             data-testid={`live-countdown-${pane.symbol}`}
             className="pointer-events-none absolute right-0.5 z-20 min-w-[66px] rounded-xs px-1.5 py-0.5 text-[10px] font-mono font-bold tabular-nums leading-tight shadow-md border text-center transition-colors duration-150"
             style={{
-              top: livePriceY !== null ? `${Math.max(12, Math.min(height - 90, livePriceY - 14))}px` : '48%',
+              top:
+                livePriceY !== null
+                  ? `${Math.max(12, Math.min(Math.max(36, canvasDims.height - 44), livePriceY - 14))}px`
+                  : '48%',
               backgroundColor: priceTagPositive ? '#089981' : '#F23645',
               borderColor: priceTagPositive ? '#10B981' : '#FB7185',
               color: '#FFFFFF',
@@ -3210,7 +3227,7 @@ export function ChartPane({
 
       {/* TradingView Bottom Quick Date Range Strip + Live Clock + % / log / auto (matches video 02:10) */}
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 border-t border-slate-800/90 bg-[#0A0E17] text-[11px] font-mono text-slate-400">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3 py-1 border-t border-slate-800/90 bg-[#0A0E17] text-[11px] font-mono text-slate-400">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
             {(
               [
@@ -3276,7 +3293,7 @@ export function ChartPane({
       {oscillatorIndicators.length > 0 && (
         <div
           ref={oscWrapperRef}
-          className="border-t border-slate-800/90 select-none"
+          className="shrink-0 border-t border-slate-800/90 select-none"
           style={{ backgroundColor: chartAppearance.background }}
         >
           <div

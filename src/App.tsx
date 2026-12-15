@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -10,7 +10,9 @@ import {
   Globe,
   LayoutDashboard,
   Link2,
+  Maximize2,
   Menu,
+  Minimize2,
   Newspaper,
   Settings,
   Sparkles,
@@ -48,6 +50,27 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
 ];
 
+export function safeRequestFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (el.requestFullscreen && !document.fullscreenElement) {
+      void Promise.resolve(el.requestFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Ignore when embedded inside sandboxed iframe without fullscreen permission
+  }
+}
+
+export function safeExitFullscreen() {
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      void Promise.resolve(document.exitFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Ignore if unavailable
+  }
+}
+
 function TerminalShell() {
   const {
     nav,
@@ -63,90 +86,143 @@ function TerminalShell() {
     clearErrorBanner,
   } = useTerminal();
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1280 : false
+  );
+  const manualCollapseRef = useRef(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [appExpanded, setAppExpanded] = useState(false);
+
+  // Auto-adapt sidebar for tablet / iPad (768px-1279px) vs wide desktop (>=1280px)
+  useEffect(() => {
+    const onResize = () => {
+      if (!manualCollapseRef.current) {
+        setCollapsed(window.innerWidth < 1280);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Sync browser native fullscreen state with React state + Esc exit
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setAppExpanded(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && appExpanded && nav !== 'chart') {
+        setAppExpanded(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [appExpanded, nav]);
+
+  const toggleAppFullscreen = () => {
+    if (appExpanded) {
+      setAppExpanded(false);
+      safeExitFullscreen();
+    } else {
+      setAppExpanded(true);
+      safeRequestFullscreen();
+    }
+  };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const mt5Active = Boolean(mt5Config.enabled && mt5Config.hasKey);
   const currentNavLabel = NAV_ITEMS.find((n) => n.id === nav)?.label || 'Overview';
+  const isChartView = nav === 'chart';
 
   return (
-    <div className="min-h-screen bg-[#070B12] text-slate-100 flex">
-      {/* Desktop Collapsible Sidebar */}
-      <aside
-        aria-label="Primary terminal navigation"
-        className={`hidden md:flex flex-col border-r border-slate-800/80 bg-[#0A0F1A] transition-all duration-200 shrink-0 ${
-          collapsed ? 'w-16' : 'w-60'
-        }`}
-      >
-        <div className="h-14 px-3.5 border-b border-slate-800/80 flex items-center justify-between">
-          <SbtLogo compact={collapsed} />
-          <button
-            type="button"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            onClick={() => setCollapsed((c) => !c)}
-            className="p-1 text-slate-400 hover:text-slate-100 rounded"
-          >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </button>
-        </div>
-
-        <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
-            const active = nav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setNav(item.id)}
-                title={collapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#131B2B]'
-                }`}
-              >
-                <span className="shrink-0">{item.icon}</span>
-                {!collapsed && <span className="truncate">{item.label}</span>}
-                {!collapsed && item.id === 'alerts' && unreadCount > 0 && (
-                  <span className="ml-auto font-mono text-[10px] text-amber-400">{unreadCount}</span>
-                )}
-                {!collapsed && item.id === 'mt5' && mt5Active && (
-                  <span
-                    className={`ml-auto w-2 h-2 rounded-full ${
-                      mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-amber-400'
-                    }`}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {!collapsed && (
-          <div className="p-3 border-t border-slate-800/80 text-[11px] text-slate-400">
-            <div className="font-mono text-slate-200">{user?.name || 'Institutional Desk'}</div>
-            <div className="font-mono text-[10px] text-amber-400 mt-0.5">{user?.tier || 'INSTITUTIONAL'} TIER</div>
+    <div className="min-h-[100dvh] h-[100dvh] bg-[#070B12] text-slate-100 flex overflow-hidden">
+      {/* Desktop & iPad Collapsible Sidebar (hidden when appExpanded) */}
+      {!appExpanded && (
+        <aside
+          aria-label="Primary terminal navigation"
+          className={`hidden md:flex flex-col border-r border-slate-800/80 bg-[#0A0F1A] transition-all duration-200 shrink-0 ${
+            collapsed ? 'w-14' : 'w-60'
+          }`}
+        >
+          <div className="h-12 sm:h-14 px-3 border-b border-slate-800/80 flex items-center justify-between">
+            <SbtLogo compact={collapsed} />
+            <button
+              type="button"
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => {
+                manualCollapseRef.current = true;
+                setCollapsed((c) => !c);
+              }}
+              className="p-1.5 text-slate-400 hover:text-slate-100 rounded"
+            >
+              {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            </button>
           </div>
-        )}
-      </aside>
 
-      {/* Mobile Drawer */}
+          <nav className="flex-1 p-2 space-y-1 overflow-y-auto no-scrollbar">
+            {NAV_ITEMS.map((item) => {
+              const active = nav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setNav(item.id)}
+                  title={collapsed ? item.label : undefined}
+                  className={`w-full flex items-center ${
+                    collapsed ? 'justify-center px-2' : 'gap-3 px-3'
+                  } py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-[#131B2B]'
+                  }`}
+                >
+                  <span className="shrink-0">{item.icon}</span>
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                  {!collapsed && item.id === 'alerts' && unreadCount > 0 && (
+                    <span className="ml-auto font-mono text-[10px] text-amber-400">{unreadCount}</span>
+                  )}
+                  {!collapsed && item.id === 'mt5' && mt5Active && (
+                    <span
+                      className={`ml-auto w-2 h-2 rounded-full ${
+                        mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {!collapsed && (
+            <div className="p-3 border-t border-slate-800/80 text-[11px] text-slate-400">
+              <div className="font-mono text-slate-200 truncate">{user?.name || 'Institutional Desk'}</div>
+              <div className="font-mono text-[10px] text-amber-400 mt-0.5">{user?.tier || 'INSTITUTIONAL'} TIER</div>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Mobile & Drawer Navigation */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
-          <div className="w-64 bg-[#0A0F1A] border-r border-slate-800 p-3 flex flex-col">
+          <div className="w-68 max-w-[82vw] bg-[#0A0F1A] border-r border-slate-800 p-3 flex flex-col safe-pt safe-pb">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <SbtLogo />
               <button
                 type="button"
                 aria-label="Close navigation menu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-400 hover:text-white"
+                className="p-2 text-slate-400 hover:text-white min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="mt-3 space-y-1 flex-1 overflow-y-auto">
+            <nav className="mt-3 space-y-1 flex-1 overflow-y-auto touch-scroll">
               {NAV_ITEMS.map((item) => (
                 <button
                   key={item.id}
@@ -155,7 +231,7 @@ function TerminalShell() {
                     setNav(item.id);
                     setMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-medium ${
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-medium min-h-[42px] ${
                     nav === item.id ? 'bg-amber-500/15 text-amber-400' : 'text-slate-300'
                   }`}
                 >
@@ -175,29 +251,35 @@ function TerminalShell() {
               ))}
             </nav>
           </div>
-          <div className="flex-1 bg-black/60" onClick={() => setMobileMenuOpen(false)} />
+          <div className="flex-1 bg-black/65" onClick={() => setMobileMenuOpen(false)} />
         </div>
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Clean 3-Zone Institutional Header */}
-        <header className="h-12 sm:h-14 px-3 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] flex items-center justify-between gap-2 sm:gap-4 shrink-0 sticky top-0 z-30 md:static">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              aria-label="Open navigation menu"
-              onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 rounded bg-[#131B2B] text-slate-300"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
+        <header
+          className={`safe-pt px-2.5 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] flex items-center justify-between gap-2 sm:gap-4 shrink-0 ${
+            appExpanded ? 'h-11' : 'h-12 sm:h-13'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {!appExpanded && (
+              <button
+                type="button"
+                aria-label="Open navigation menu"
+                onClick={() => setMobileMenuOpen(true)}
+                className="md:hidden p-2 rounded bg-[#131B2B] text-slate-300 min-h-[36px] min-w-[36px] flex items-center justify-center"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+            )}
             <h1 className="font-display text-xs sm:text-sm font-semibold text-slate-100 whitespace-nowrap truncate">
               SBT / {currentNavLabel}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0">
             <span
               className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap ${
                 wsConnected ? 'text-emerald-400' : 'text-amber-400'
@@ -208,6 +290,21 @@ function TerminalShell() {
               <span className="hidden sm:inline">{wsConnected ? 'Market WS Live' : 'Polling Mode'}</span>
               <span className="sm:hidden">{wsConnected ? 'WS' : 'Poll'}</span>
             </span>
+
+            <button
+              type="button"
+              aria-label={appExpanded ? 'Exit full screen workspace' : 'Full screen workspace'}
+              onClick={toggleAppFullscreen}
+              title={appExpanded ? 'Keluar Layar Penuh (Esc)' : 'Perbesar Layar Penuh'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                appExpanded
+                  ? 'bg-amber-500 text-slate-950 border-amber-400 hover:bg-amber-400'
+                  : 'bg-[#131B2B] hover:bg-slate-800 border-slate-700 text-amber-400'
+              }`}
+            >
+              {appExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{appExpanded ? 'Keluar Penuh' : 'Layar Penuh'}</span>
+            </button>
 
             <button
               type="button"
@@ -234,7 +331,7 @@ function TerminalShell() {
                       {(user?.name || 'S').charAt(0).toUpperCase()}
                     </span>
                   )}
-                  <span className="truncate max-w-[96px] sm:max-w-[140px]">{user?.name}</span>
+                  <span className="truncate max-w-[84px] sm:max-w-[140px]">{user?.name}</span>
                 </>
               )}
             </button>
@@ -242,7 +339,7 @@ function TerminalShell() {
         </header>
 
         {errorBanner && (
-          <div className="mx-3 sm:mx-4 mt-3 flex items-center justify-between bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs px-3 py-2 rounded">
+          <div className="mx-2.5 sm:mx-4 mt-2 flex items-center justify-between bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs px-3 py-2 rounded shrink-0">
             <span>{errorBanner}</span>
             <button type="button" onClick={clearErrorBanner} className="text-rose-300 hover:text-white">
               <X className="w-3.5 h-3.5" />
@@ -250,7 +347,17 @@ function TerminalShell() {
           </div>
         )}
 
-        <main className="flex-1 p-2.5 sm:p-4 pb-20 md:pb-4 overflow-y-auto">
+        <main
+          className={
+            isChartView
+              ? `flex-1 min-h-0 flex flex-col overflow-hidden ${
+                  appExpanded ? 'p-0 pb-0' : 'p-1 sm:p-1.5 safe-pb-nav md:pb-1.5'
+                }`
+              : `flex-1 min-h-0 overflow-y-auto touch-scroll ${
+                  appExpanded ? 'p-2.5 sm:p-4 safe-pb' : 'p-2.5 sm:p-4 safe-pb-nav md:pb-4'
+                }`
+          }
+        >
           {nav === 'overview' && <OverviewView />}
           {nav === 'chart' && <ChartTerminal />}
           {nav === 'market_watch' && <MarketWatchView />}
@@ -265,47 +372,49 @@ function TerminalShell() {
         </main>
       </div>
 
-      {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Ergonomics) */}
-      <nav
-        aria-label="Mobile quick navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0F1A]/95 backdrop-blur-md border-t border-slate-800/90 grid grid-cols-5 items-center"
-      >
-        {(
-          [
-            { id: 'overview' as const, label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
-            { id: 'chart' as const, label: 'Chart', icon: <CandlestickChart className="w-4 h-4" /> },
-            { id: 'portfolio' as const, label: 'Portfolio', icon: <Briefcase className="w-4 h-4" /> },
-            { id: 'ai_assistant' as const, label: 'AI', icon: <Sparkles className="w-4 h-4" /> },
-          ] as const
-        ).map((tab) => {
-          const isActive = nav === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setNav(tab.id)}
-              className={`flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
-                isActive ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(true)}
-          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
-            ['market_watch', 'macro_radar', 'calendar', 'intelligence', 'mt5', 'alerts', 'settings'].includes(nav)
-              ? 'text-amber-400'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
+      {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Ergonomics, hidden in appExpanded) */}
+      {!appExpanded && (
+        <nav
+          aria-label="Mobile quick navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 safe-pb min-h-[3.5rem] bg-[#0A0F1A]/95 backdrop-blur-md border-t border-slate-800/90 grid grid-cols-5 items-center"
         >
-          <Menu className="w-4 h-4" />
-          <span>Menu</span>
-        </button>
-      </nav>
+          {(
+            [
+              { id: 'overview' as const, label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+              { id: 'chart' as const, label: 'Chart', icon: <CandlestickChart className="w-4 h-4" /> },
+              { id: 'portfolio' as const, label: 'Portfolio', icon: <Briefcase className="w-4 h-4" /> },
+              { id: 'ai_assistant' as const, label: 'AI', icon: <Sparkles className="w-4 h-4" /> },
+            ] as const
+          ).map((tab) => {
+            const isActive = nav === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setNav(tab.id)}
+                className={`flex flex-col items-center justify-center h-14 gap-0.5 text-[10px] font-medium transition-colors ${
+                  isActive ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`flex flex-col items-center justify-center h-14 gap-0.5 text-[10px] font-medium transition-colors ${
+              ['market_watch', 'macro_radar', 'calendar', 'intelligence', 'mt5', 'alerts', 'settings'].includes(nav)
+                ? 'text-amber-400'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+            <span>Menu</span>
+          </button>
+        </nav>
+      )}
 
       <AuthModal />
     </div>

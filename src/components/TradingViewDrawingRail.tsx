@@ -164,6 +164,7 @@ interface TradingViewDrawingRailProps {
   showFavoritesBar: boolean;
   onToggleShowFavoritesBar: () => void;
   onClearDrawings: () => void;
+  edgeToEdge?: boolean;
 }
 
 export function TradingViewDrawingRail({
@@ -183,6 +184,7 @@ export function TradingViewDrawingRail({
   showFavoritesBar,
   onToggleShowFavoritesBar,
   onClearDrawings,
+  edgeToEdge = false,
 }: TradingViewDrawingRailProps) {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [lastSelectedPerGroup, setLastSelectedPerGroup] = useState<Record<string, DrawingToolType>>({
@@ -231,7 +233,11 @@ export function TradingViewDrawingRail({
     <aside
       ref={railRef}
       aria-label="TradingView drawing tools"
-      className="relative z-50 flex flex-col items-center gap-0.5 bg-[#0A0D14] border border-slate-800/90 rounded-lg py-2 px-1 shrink-0 select-none"
+      className={`relative z-50 flex flex-col items-center gap-0.5 bg-[#0A0D14] py-1.5 px-1 shrink-0 select-none ${
+        edgeToEdge
+          ? 'h-full border-r border-slate-800/80 rounded-none justify-start'
+          : 'border border-slate-800/90 rounded-lg'
+      }`}
     >
       {TOOL_GROUPS.map((grp, idx) => {
         const currentToolId = lastSelectedPerGroup[grp.groupId] || grp.items[0].id;
@@ -247,7 +253,7 @@ export function TradingViewDrawingRail({
                 aria-label={currentItem.label}
                 title={`${currentItem.label} (click arrow for more ${grp.label})`}
                 onClick={() => handleGroupClick(grp)}
-                className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+                className={`w-8 h-7 sm:w-9 sm:h-8 rounded flex items-center justify-center transition-colors ${
                   isActive
                     ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'

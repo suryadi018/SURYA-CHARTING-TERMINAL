@@ -4,6 +4,7 @@ import {
   LayoutGrid as LayoutGridIcon,
   Maximize2,
   Minimize2,
+  Monitor,
   Pause,
   PenTool,
   Play,
@@ -64,7 +65,60 @@ export function ChartTerminal() {
   const [selectedPaneIdx, setSelectedPaneIdx] = useState(0);
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
   const [fullscreen, setFullscreen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+  const [gridSize, setGridSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    height: typeof window !== 'undefined' ? Math.max(360, window.innerHeight - 160) : 600,
+  }));
+  const enteredNativeFsRef = useRef(false);
+
+  const enterFullscreen = (cleanZen = false) => {
+    setFullscreen(true);
+    setZenMode(cleanZen);
+    try {
+      const el = document.documentElement;
+      if (el.requestFullscreen && !document.fullscreenElement) {
+        enteredNativeFsRef.current = true;
+        void Promise.resolve(el.requestFullscreen()).catch(() => {
+          enteredNativeFsRef.current = false;
+        });
+      }
+    } catch {
+      enteredNativeFsRef.current = false;
+    }
+  };
+
+  const exitFullscreen = () => {
+    setFullscreen(false);
+    setZenMode(false);
+    enteredNativeFsRef.current = false;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void Promise.resolve(document.exitFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Ignore if unavailable
+    }
+  };
+
+  const toggleFullscreen = () => {
+    if (fullscreen) exitFullscreen();
+    else enterFullscreen(false);
+  };
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setFullscreen(false);
+        setZenMode(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   const {
     magnetMode,
@@ -104,6 +158,26 @@ export function ChartTerminal() {
   const [editingIndicator, setEditingIndicator] = useState<IndicatorConfig | null>(null);
   const [layoutNameInput, setLayoutNameInput] = useState('');
   const [layoutMessage, setLayoutMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.clientWidth);
+      const h = Math.floor(el.clientHeight);
+      if (w > 0 && h > 0) {
+        setGridSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [fullscreen, zenMode, replayActive, layoutMessage]);
 
   const activePane = activeLayout.panes[selectedPaneIdx] || activeLayout.panes[0];
 
@@ -218,12 +292,14 @@ export function ChartTerminal() {
       } else if (e.key === 'Escape') {
         if (quickIntervalInput !== null) setQuickIntervalInput(null);
         else if (replaySelectMode) setReplaySelectMode(false);
+        else if (zenMode) setZenMode(false);
+        else if (fullscreen) exitFullscreen();
         else if (activeTool !== 'cursor') setActiveTool('cursor');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTool, undoStack, redoStack, drawings, activePane.symbol, quotes, quickIntervalInput, replaySelectMode]);
+  }, [activeTool, undoStack, redoStack, drawings, activePane.symbol, quotes, quickIntervalInput, replaySelectMode, fullscreen, zenMode]);
 
   const persistActiveLayoutChange = (nextLayout: SavedChartLayout) => {
     setActiveLayout(nextLayout);
@@ -368,170 +444,241 @@ export function ChartTerminal() {
       ? 'grid-cols-1'
       : 'grid-cols-1 lg:grid-cols-2';
 
-  const isNarrowMobile = typeof window !== 'undefined' && window.innerWidth < 640;
-  const paneHeight = activeLayout.grid === '1x1' ? (fullscreen ? 740 : isNarrowMobile ? 410 : 580) : isNarrowMobile ? 300 : 360;
+  const gapPx = fullscreen ? 4 : 8;
+  const isLgGrid = gridSize.width >= 1024;
+  const rowsCount =
+    activeLayout.grid === '1x1'
+      ? 1
+      : activeLayout.grid === '2x1'
+      ? isLgGrid
+        ? 1
+        : 2
+      : activeLayout.grid === '1x2'
+      ? 2
+      : isLgGrid
+      ? 2
+      : 4;
+  const minPaneHeight = activeLayout.grid === '1x1' ? 280 : 235;
+  const paneHeight = Math.max(
+    minPaneHeight,
+    Math.floor((gridSize.height - gapPx * Math.max(0, rowsCount - 1)) / rowsCount)
+  );
 
   return (
-    <div className={fullscreen ? 'fixed inset-0 z-50 bg-black p-2.5 overflow-y-auto space-y-2' : 'space-y-2.5'}>
-      {/* Top Management Bar */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 bg-[#0A0E17] border border-slate-800/90 rounded-lg px-2.5 sm:px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-          {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
-          <label className="text-xs text-slate-400 flex items-center gap-1.5 flex-1 min-w-0 sm:flex-none">
-            <span className="shrink-0">Pair</span>
-            <select
-              aria-label="Select chart instrument"
-              value={activePane.symbol}
-              onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
-              className="w-full min-w-0 max-w-full sm:w-auto truncate bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2 sm:px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
+    <div
+      className={
+        fullscreen
+          ? 'fixed inset-0 z-50 h-[100dvh] w-screen bg-black flex flex-col overflow-hidden safe-pt safe-pb'
+          : 'flex flex-col flex-1 min-h-0 h-full gap-1.5 overflow-hidden'
+      }
+    >
+      {/* Floating Screenshot-1 Style Circular Close & Toolbar Restore Pill in Zen Fullscreen */}
+      {fullscreen && zenMode && (
+        <div className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Exit pure fullscreen"
+            onClick={exitFullscreen}
+            title="Keluar Layar Penuh (Esc)"
+            className="w-10 h-10 rounded-full bg-black/75 hover:bg-black/95 border border-slate-600/80 text-white flex items-center justify-center shadow-2xl backdrop-blur-md transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Show TradingView toolbar"
+            onClick={() => setZenMode(false)}
+            className="px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/95 border border-slate-700 text-xs font-medium text-slate-200 backdrop-blur-md shadow-xl transition-colors cursor-pointer"
+          >
+            Toolbar
+          </button>
+        </div>
+      )}
+
+      {/* Top Management Bar (single sleek scrollable line in Fullscreen, responsive bar otherwise) */}
+      {!(fullscreen && zenMode) && (
+        <div
+          className={`shrink-0 flex items-center justify-between gap-2 bg-[#0A0E17] border-slate-800/90 ${
+            fullscreen
+              ? 'px-2 py-1 border-b rounded-none overflow-x-auto no-scrollbar'
+              : 'flex-wrap border rounded-lg px-2 sm:px-3 py-1.5'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+            {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
+            <label className="text-xs text-slate-400 flex items-center gap-1.5 min-w-0">
+              <span className="shrink-0 hidden sm:inline">Pair</span>
+              <select
+                aria-label="Select chart instrument"
+                value={activePane.symbol}
+                onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
+                className="w-28 sm:w-auto max-w-[160px] sm:max-w-[230px] truncate bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2 py-1 focus:outline-none focus:border-amber-500"
+              >
+                {(
+                  [
+                    ['COMMODITIES', 'Commodities & Metals'],
+                    ['CRYPTO', 'Crypto 24/7 (Binance Spot)'],
+                    ['FOREX', 'Forex Majors'],
+                    ['INDICES', 'Global Indices'],
+                    ['BONDS', 'Bonds & Yields'],
+                    ['STOCKS', 'Global & IDX Stocks'],
+                  ] as const
+                ).map(([assetClass, label]) => (
+                  <optgroup key={assetClass} label={label} className="bg-[#0D131F] text-amber-400">
+                    {INSTRUMENTS.filter((i) => i.assetClass === assetClass).map((i) => (
+                      <option key={i.symbol} value={i.symbol} className="bg-[#131B2B] text-slate-100">
+                        {i.symbol} — {i.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+
+            {/* Mobile Drawing Rail Toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileRailOpen((o) => !o)}
+              className={`md:hidden inline-flex items-center gap-1 px-2 py-1 text-xs rounded border shrink-0 ${
+                mobileRailOpen
+                  ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300 font-semibold'
+                  : 'bg-[#131B2B] border-slate-700 text-slate-200'
+              }`}
+              title="Toggle Drawing Tools"
             >
-              {(
-                [
-                  ['COMMODITIES', 'Commodities & Metals'],
-                  ['CRYPTO', 'Crypto 24/7 (Binance Spot)'],
-                  ['FOREX', 'Forex Majors'],
-                  ['INDICES', 'Global Indices'],
-                  ['BONDS', 'Bonds & Yields'],
-                  ['STOCKS', 'Global & IDX Stocks'],
-                ] as const
-              ).map(([assetClass, label]) => (
-                <optgroup key={assetClass} label={label} className="bg-[#0D131F] text-amber-400">
-                  {INSTRUMENTS.filter((i) => i.assetClass === assetClass).map((i) => (
-                    <option key={i.symbol} value={i.symbol} className="bg-[#131B2B] text-slate-100">
-                      {i.symbol} — {i.name}
-                    </option>
-                  ))}
-                </optgroup>
+              <PenTool className="w-3.5 h-3.5" />
+              <span>Tools</span>
+            </button>
+
+            {/* TradingView Replay + Undo/Redo Strip */}
+            <div className="flex items-center gap-0.5 bg-[#111722] p-0.5 rounded border border-slate-800 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayActive((a) => {
+                    const next = !a;
+                    if (!next) {
+                      setReplayEndTime(null);
+                      setReplayNote(null);
+                    }
+                    return next;
+                  });
+                  setReplayPlaying(false);
+                  setReplaySelectMode(false);
+                  setReplayLimit(80);
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors ${
+                  replayActive ? 'bg-[#2962FF] text-white font-semibold' : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+                title="Bar Replay Mode (Bebas Pilih Tanggal & Tahun)"
+              >
+                <Rewind className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Replay</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                aria-label="Undo drawing"
+                title="Undo (Ctrl+Z)"
+                className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                aria-label="Redo drawing"
+                title="Redo (Ctrl+Y)"
+                className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Split-Screen Layout Switcher */}
+            <div className="hidden sm:flex items-center gap-0.5 bg-[#131B2B] p-0.5 rounded border border-slate-800 shrink-0">
+              <LayoutGridIcon className="w-3.5 h-3.5 text-slate-400 mx-1" />
+              {(['1x1', '2x1', '1x2', '2x2'] as LayoutGrid[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => handleGridChange(g)}
+                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors ${
+                    activeLayout.grid === g
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <select
+              aria-label="Load saved chart template"
+              value={activeLayout.id}
+              onChange={(e) => {
+                const found = layouts.find((l) => l.id === e.target.value);
+                if (found) setActiveLayout(found);
+              }}
+              className="hidden sm:block bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2 py-1 max-w-[140px] truncate"
+            >
+              {layouts.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
               ))}
             </select>
-          </label>
 
-          {/* Mobile Drawing Rail Toggle */}
-          <button
-            type="button"
-            onClick={() => setMobileRailOpen((o) => !o)}
-            className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded border shrink-0 ${
-              mobileRailOpen
-                ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300 font-semibold'
-                : 'bg-[#131B2B] border-slate-700 text-slate-200'
-            }`}
-            title="Toggle Drawing Tools"
-          >
-            <PenTool className="w-3.5 h-3.5" />
-            <span>Tools</span>
-          </button>
-
-          {/* TradingView Replay + Undo/Redo Strip */}
-          <div className="flex items-center gap-1 bg-[#111722] p-1 rounded border border-slate-800">
+            <input
+              type="text"
+              placeholder="Template..."
+              value={layoutNameInput}
+              onChange={(e) => setLayoutNameInput(e.target.value)}
+              className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2 py-1 w-24 focus:outline-none focus:border-amber-500 hidden lg:block"
+            />
             <button
               type="button"
-              onClick={() => {
-                setReplayActive((a) => {
-                  const next = !a;
-                  if (!next) {
-                    setReplayEndTime(null);
-                    setReplayNote(null);
-                  }
-                  return next;
-                });
-                setReplayPlaying(false);
-                setReplaySelectMode(false);
-                setReplayLimit(80);
-              }}
-              className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors ${
-                replayActive ? 'bg-[#2962FF] text-white font-semibold' : 'text-slate-300 hover:text-white hover:bg-slate-800'
-              }`}
-              title="Bar Replay Mode (Bebas Pilih Tanggal & Tahun)"
+              onClick={handleSaveLayoutTemplate}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0"
             >
-              <Rewind className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Replay</span>
+              <Save className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Save</span>
             </button>
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              aria-label="Undo drawing"
-              title="Undo (Ctrl+Z)"
-              className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              aria-label="Redo drawing"
-              title="Redo (Ctrl+Y)"
-              className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
 
-          {/* Split-Screen Layout Switcher */}
-          <div className="hidden sm:flex items-center gap-1 bg-[#131B2B] p-1 rounded border border-slate-800">
-            <LayoutGridIcon className="w-3.5 h-3.5 text-slate-400 mx-1" />
-            {(['1x1', '2x1', '1x2', '2x2'] as LayoutGrid[]).map((g) => (
+            {fullscreen && (
               <button
-                key={g}
                 type="button"
-                onClick={() => handleGridChange(g)}
-                className={`px-2 py-1 text-xs font-mono rounded transition-colors ${
-                  activeLayout.grid === g
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-slate-100'
-                }`}
+                aria-label="Pure Clean Fullscreen"
+                onClick={() => setZenMode(true)}
+                title="Mode Bersih Tanpa Toolbar (Tampilan Penuh)"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-[#131B2B] border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                {g}
+                <Monitor className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Bersih</span>
               </button>
-            ))}
+            )}
+
+            <button
+              type="button"
+              aria-label={fullscreen ? 'Exit Enlarged Fullscreen' : 'Enlarge Chart Fullscreen'}
+              onClick={toggleFullscreen}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border whitespace-nowrap shrink-0 ${
+                fullscreen
+                  ? 'bg-rose-600/90 hover:bg-rose-500 border-rose-500 text-white'
+                  : 'bg-[#131B2B] hover:bg-slate-800 border-slate-700 text-amber-400'
+              }`}
+            >
+              {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{fullscreen ? 'Keluar' : 'Expand'}</span>
+            </button>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-          <select
-            aria-label="Load saved chart template"
-            value={activeLayout.id}
-            onChange={(e) => {
-              const found = layouts.find((l) => l.id === e.target.value);
-              if (found) setActiveLayout(found);
-            }}
-            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 min-w-0 flex-1 sm:flex-none max-w-full sm:max-w-[160px] truncate"
-          >
-            {layouts.map((l) => (
-              <option key={l.id} value={l.id}>
-                Template: {l.name}
-              </option>
-            ))}
-          </select>
-
-          <input
-            type="text"
-            placeholder="Template name..."
-            value={layoutNameInput}
-            onChange={(e) => setLayoutNameInput(e.target.value)}
-            className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2.5 py-1.5 w-28 focus:outline-none focus:border-amber-500 hidden sm:block"
-          />
-          <button
-            type="button"
-            onClick={handleSaveLayoutTemplate}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0"
-          >
-            <Save className="w-3.5 h-3.5" />
-            Save
-          </button>
-
-          <button
-            type="button"
-            aria-label={fullscreen ? 'Exit Enlarged Fullscreen' : 'Enlarge Chart Fullscreen'}
-            onClick={() => setFullscreen((f) => !f)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#131B2B] border border-slate-700 text-amber-400 hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{fullscreen ? 'Exit Expand' : 'Expand'}</span>
-          </button>
-        </div>
-      </div>
+      )}
 
       {layoutMessage && (
         <div className="flex items-center justify-between bg-[#0D131F] border border-amber-500/40 text-amber-300 text-xs px-3 py-2 rounded">
@@ -696,39 +843,62 @@ export function ChartTerminal() {
         </div>
       )}
 
-      {/* Main Workspace: TradingView Nested Left Drawing Rail + Multi-Pane Chart Grid */}
-      <div className="flex gap-2 items-start">
-        <div className={mobileRailOpen ? 'block shrink-0' : 'hidden md:block shrink-0'}>
-          <TradingViewDrawingRail
-            activeTool={activeTool}
-            onSelectTool={setActiveTool}
-            onZoomIn={() => setZoomTrigger((z) => z + 1)}
-            magnetMode={magnetMode}
-            onCycleMagnet={cycleMagnetMode}
-            stayInDrawingMode={stayInDrawingMode}
-            onToggleStayInDrawingMode={() => saveDrawingPrefs({ stayInDrawingMode: !stayInDrawingMode })}
-            drawingsLocked={drawingsLocked}
-            onToggleLockDrawings={() => saveDrawingPrefs({ drawingsLocked: !drawingsLocked })}
-            drawingsHidden={drawingsHidden}
-            onToggleHideDrawings={() => saveDrawingPrefs({ drawingsHidden: !drawingsHidden })}
-            favoriteTools={favoriteTools}
-            onToggleFavorite={toggleFavoriteTool}
-            showFavoritesBar={showFavoritesBar}
-            onToggleShowFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: !showFavoritesBar })}
-            onClearDrawings={() => {
-              saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
-              setSelectedDrawingId(null);
-            }}
-          />
-        </div>
+      {/* Main Workspace: TradingView Nested Left Drawing Rail + Full-Height Multi-Pane Chart Grid */}
+      <div
+        className={`flex-1 min-h-0 flex items-stretch overflow-hidden ${
+          fullscreen ? 'gap-0' : 'gap-1.5'
+        }`}
+      >
+        {!(fullscreen && zenMode) && (
+          <div
+            className={
+              mobileRailOpen
+                ? 'fixed left-1.5 top-24 z-50 md:static md:z-auto shrink-0 shadow-2xl md:shadow-none'
+                : 'hidden md:block shrink-0'
+            }
+          >
+            <TradingViewDrawingRail
+              activeTool={activeTool}
+              onSelectTool={(t) => {
+                setActiveTool(t);
+                if (mobileRailOpen) setMobileRailOpen(false);
+              }}
+              onZoomIn={() => setZoomTrigger((z) => z + 1)}
+              magnetMode={magnetMode}
+              onCycleMagnet={cycleMagnetMode}
+              stayInDrawingMode={stayInDrawingMode}
+              onToggleStayInDrawingMode={() => saveDrawingPrefs({ stayInDrawingMode: !stayInDrawingMode })}
+              drawingsLocked={drawingsLocked}
+              onToggleLockDrawings={() => saveDrawingPrefs({ drawingsLocked: !drawingsLocked })}
+              drawingsHidden={drawingsHidden}
+              onToggleHideDrawings={() => saveDrawingPrefs({ drawingsHidden: !drawingsHidden })}
+              favoriteTools={favoriteTools}
+              onToggleFavorite={toggleFavoriteTool}
+              showFavoritesBar={showFavoritesBar}
+              onToggleShowFavoritesBar={() => saveDrawingPrefs({ showFavoritesBar: !showFavoritesBar })}
+              onClearDrawings={() => {
+                saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
+                setSelectedDrawingId(null);
+              }}
+              edgeToEdge={fullscreen}
+            />
+          </div>
+        )}
 
         {/* Chart Panes Grid */}
-        <div className={`flex-1 grid ${gridClass} gap-2.5 min-w-0`}>
+        <div
+          ref={gridContainerRef}
+          className={`flex-1 min-w-0 min-h-0 grid ${gridClass} ${
+            fullscreen ? 'gap-0.5 bg-slate-900' : 'gap-2'
+          } ${activeLayout.grid === '1x1' ? 'overflow-hidden' : 'overflow-y-auto touch-scroll'}`}
+        >
           {activeLayout.panes.map((pane, idx) => (
             <div
               key={pane.paneId}
               onClick={() => setSelectedPaneIdx(idx)}
-              className={`rounded-lg transition-colors ${
+              className={`min-w-0 min-h-0 transition-colors ${
+                fullscreen ? 'rounded-none' : 'rounded-lg'
+              } ${
                 selectedPaneIdx === idx && activeLayout.panes.length > 1
                   ? 'ring-1 ring-amber-500/60'
                   : ''
@@ -772,7 +942,7 @@ export function ChartTerminal() {
                   setObjectTreeOpen(true);
                 }}
                 isExpanded={fullscreen}
-                onToggleExpand={() => setFullscreen((f) => !f)}
+                onToggleExpand={toggleFullscreen}
                 onToolComplete={() => setActiveTool('cursor')}
                 onUpdatePane={(patch) => updatePane(idx, patch)}
                 onOpenIndicators={() => {

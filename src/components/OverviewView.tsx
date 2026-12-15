@@ -180,7 +180,7 @@ export function OverviewView() {
                 severity: 'info',
               });
             }}
-            height={420}
+            height={510}
           />
         </div>
 
