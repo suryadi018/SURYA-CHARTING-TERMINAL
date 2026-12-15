@@ -35,12 +35,17 @@ import type {
 } from '../types/terminal';
 import { ChartPane } from './ChartPane';
 import { ChartColorModal } from './ChartColorModal';
+import { BottomFeatureDock } from './BottomFeatureDock';
 import { DrawingSettingsModal } from './DrawingSettingsModal';
 import { IndicatorEditorModal } from './IndicatorEditorModal';
 import { ObjectTreeModal } from './ObjectTreeModal';
 import { TradingViewDrawingRail } from './TradingViewDrawingRail';
 
-export function ChartTerminal() {
+interface ChartTerminalProps {
+  onSwitchFeatureFromExpand?: () => void;
+}
+
+export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps = {}) {
   const {
     activeLayout,
     setActiveLayout,
@@ -468,7 +473,9 @@ export function ChartTerminal() {
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 z-50 h-[100dvh] w-screen bg-black flex flex-col overflow-hidden safe-pt safe-pb'
+          ? `fixed inset-0 z-50 h-[100dvh] w-screen bg-black flex flex-col overflow-hidden safe-pt ${
+              zenMode ? 'safe-pb' : ''
+            }`
           : 'flex flex-col flex-1 min-h-0 h-full gap-1.5 overflow-hidden'
       }
     >
@@ -967,6 +974,19 @@ export function ChartTerminal() {
           ))}
         </div>
       </div>
+
+      {/* Bottom Feature Menu Dock inside enlarged ChartTerminal */}
+      {fullscreen && !zenMode && (
+        <BottomFeatureDock
+          onSelectFeature={(id) => {
+            if (id !== 'chart') {
+              setFullscreen(false);
+              setZenMode(false);
+              onSwitchFeatureFromExpand?.();
+            }
+          }}
+        />
+      )}
 
       {/* Technical Indicators Library Modal */}
       {indicatorModalOpen && (

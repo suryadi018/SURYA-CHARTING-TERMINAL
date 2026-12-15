@@ -34,6 +34,7 @@ import { Mt5BridgeView } from './components/Mt5BridgeView';
 import { AlertsView } from './components/AlertsView';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
+import { BottomFeatureDock } from './components/BottomFeatureDock';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
@@ -351,15 +352,15 @@ function TerminalShell() {
           className={
             isChartView
               ? `flex-1 min-h-0 flex flex-col overflow-hidden ${
-                  appExpanded ? 'p-0 pb-0' : 'p-1 sm:p-1.5 safe-pb-nav md:pb-1.5'
+                  appExpanded ? 'p-0' : 'p-1 sm:p-1.5 safe-pb-nav md:pb-1.5'
                 }`
               : `flex-1 min-h-0 overflow-y-auto touch-scroll ${
-                  appExpanded ? 'p-2.5 sm:p-4 safe-pb' : 'p-2.5 sm:p-4 safe-pb-nav md:pb-4'
+                  appExpanded ? 'p-2.5 sm:p-4' : 'p-2.5 sm:p-4 safe-pb-nav md:pb-4'
                 }`
           }
         >
           {nav === 'overview' && <OverviewView />}
-          {nav === 'chart' && <ChartTerminal />}
+          {nav === 'chart' && <ChartTerminal onSwitchFeatureFromExpand={() => setAppExpanded(true)} />}
           {nav === 'market_watch' && <MarketWatchView />}
           {nav === 'macro_radar' && <MacroRadarView />}
           {nav === 'calendar' && <CalendarView />}
@@ -370,6 +371,9 @@ function TerminalShell() {
           {nav === 'alerts' && <AlertsView />}
           {nav === 'settings' && <SettingsView />}
         </main>
+
+        {/* Bottom Feature Menu Dock visible whenever user enlarges screen (Layar Penuh) */}
+        {appExpanded && <BottomFeatureDock />}
       </div>
 
       {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Ergonomics, hidden in appExpanded) */}
