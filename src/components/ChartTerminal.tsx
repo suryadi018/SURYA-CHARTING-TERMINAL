@@ -39,6 +39,7 @@ import { BottomFeatureDock } from './BottomFeatureDock';
 import { DrawingSettingsModal } from './DrawingSettingsModal';
 import { IndicatorEditorModal } from './IndicatorEditorModal';
 import { ObjectTreeModal } from './ObjectTreeModal';
+import { SbtLogo } from './SbtLogo';
 import { TradingViewDrawingRail } from './TradingViewDrawingRail';
 
 interface ChartTerminalProps {
@@ -479,26 +480,37 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
           : 'flex flex-col flex-1 min-h-0 h-full gap-1.5 overflow-hidden'
       }
     >
-      {/* Floating Screenshot-1 Style Circular Close & Toolbar Restore Pill in Zen Fullscreen */}
+      {/* Floating Screenshot-1 Style Circular Close & Centered SBT Brand in Zen Fullscreen */}
       {fullscreen && zenMode && (
-        <div className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2">
+        <div className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 bg-black/80 border border-slate-700/80 rounded-full px-2.5 py-1 backdrop-blur-md shadow-2xl">
+          <SbtLogo centered />
+          <button
+            type="button"
+            aria-label="Show TradingView toolbar"
+            onClick={() => setZenMode(false)}
+            className="px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-[11px] font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Toolbar
+          </button>
           <button
             type="button"
             aria-label="Exit pure fullscreen"
             onClick={exitFullscreen}
             title="Keluar Layar Penuh (Esc)"
-            className="w-10 h-10 rounded-full bg-black/75 hover:bg-black/95 border border-slate-600/80 text-white flex items-center justify-center shadow-2xl backdrop-blur-md transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            aria-label="Show TradingView toolbar"
-            onClick={() => setZenMode(false)}
-            className="px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/95 border border-slate-700 text-xs font-medium text-slate-200 backdrop-blur-md shadow-xl transition-colors cursor-pointer"
-          >
-            Toolbar
-          </button>
+        </div>
+      )}
+
+      {/* Centered Brand Strip in Chart Fullscreen Mode */}
+      {fullscreen && !zenMode && (
+        <div
+          data-testid="chart-fullscreen-center-brand"
+          className="shrink-0 w-full bg-[#070B12] border-b border-slate-800/80 px-3 py-1 flex items-center justify-center"
+        >
+          <SbtLogo centered />
         </div>
       )}
 

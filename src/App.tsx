@@ -260,11 +260,13 @@ function TerminalShell() {
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Clean 3-Zone Institutional Header */}
         <header
-          className={`safe-pt px-2.5 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] flex items-center justify-between gap-2 sm:gap-4 shrink-0 ${
-            appExpanded ? 'h-11' : 'h-12 sm:h-13'
+          className={`safe-pt px-2.5 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] shrink-0 ${
+            appExpanded
+              ? 'min-h-[3rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4'
+              : 'h-12 sm:h-13 flex items-center justify-between gap-2 sm:gap-4'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className={appExpanded ? 'hidden sm:flex items-center gap-2 min-w-0' : 'flex items-center gap-2 min-w-0'}>
             {!appExpanded && (
               <button
                 type="button"
@@ -280,7 +282,16 @@ function TerminalShell() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0">
+          {appExpanded && (
+            <div
+              data-testid="fullscreen-center-brand"
+              className="sm:justify-self-center flex items-center justify-start sm:justify-center min-w-0"
+            >
+              <SbtLogo centered />
+            </div>
+          )}
+
+          <div className={`flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0 ${appExpanded ? 'sm:justify-self-end' : ''}`}>
             <span
               className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap ${
                 wsConnected ? 'text-emerald-400' : 'text-amber-400'
