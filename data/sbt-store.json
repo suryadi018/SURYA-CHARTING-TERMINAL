@@ -3452,6 +3452,24 @@
       },
       "mt5Orders": [
         {
+          "id": "mt5o_1797437786920_piak",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "MT5 Retcode 10009",
+          "createdAt": "2026-12-16T16:16:26.920Z",
+          "updatedAt": "2026-12-16T16:16:27.174Z",
+          "executedPrice": 2645.6
+        },
+        {
           "id": "mt5o_1797342796956_00g9",
           "positionId": "pos_e2e_1",
           "mt5Login": "99887766",

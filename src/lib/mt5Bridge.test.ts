@@ -31,7 +31,7 @@ test('MT5 validation, masking, and symbol suffix helpers', () => {
   assert.equal(resolveBrokerSymbol('BBCA.JK', '.raw'), 'BBCA.raw');
 });
 
-test('generateMql5BridgeEa includes Trade.mqh, WebRequest poll/ack, and never embeds secret key', () => {
+test('generateMql5BridgeEa uses standalone OrderSend, WebRequest poll/ack, and never embeds secret key', () => {
   const code = generateMql5BridgeEa({
     originUrl: 'https://example.run.app/',
     mt5Login: '88990011',
@@ -40,16 +40,15 @@ test('generateMql5BridgeEa includes Trade.mqh, WebRequest poll/ack, and never em
     slippagePoints: 25,
   });
 
-  assert.match(code, /#include <Trade\\Trade\.mqh>/);
+  assert.equal(code.includes('Trade\\Trade.mqh'), false);
   assert.match(code, /InpBridgeBaseUrl = "https:\/\/example\.run\.app"/);
   assert.match(code, /InpMt5Login\s*= "88990011"/);
   assert.match(code, /InpMt5Key\s*= ""/);
   assert.match(code, /\/api\/mt5\/bridge\/poll/);
   assert.match(code, /\/api\/mt5\/bridge\/ack/);
-  assert.match(code, /trade\.Buy/);
-  assert.match(code, /trade\.Sell/);
-  assert.match(code, /trade\.PositionModify/);
-  assert.match(code, /trade\.PositionClose/);
+  assert.match(code, /OrderSend\(req,\s*res\)/);
+  assert.match(code, /TRADE_ACTION_DEAL/);
+  assert.match(code, /TRADE_ACTION_SLTP/);
 });
 
 test('Cloud sanitization strips MT5 secrets and round-trips Mt5OrderCommand', () => {

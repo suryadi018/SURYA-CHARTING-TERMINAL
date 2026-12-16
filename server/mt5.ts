@@ -39,9 +39,7 @@ export function generateMql5BridgeEa(options: {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.00"
-
-#include <Trade\\Trade.mqh>
+#property version   "1.01"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -51,7 +49,6 @@ input long   InpMagicNumber   = ${magic};
 input int    InpSlippagePts   = ${slippage};
 input int    InpPollSec       = 1;
 
-CTrade trade;
 datetime g_lastHeartbeat = 0;
 
 string EscapeJson(string s)
@@ -121,6 +118,19 @@ string ResolveBrokerSymbol(string baseSym)
          return cand;
    }
    return baseSym;
+}
+
+ENUM_ORDER_TYPE_FILLING ResolveFillingMode(string sym)
+{
+   long filling = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
+   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
+   if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+}
+
+bool IsTradeRetcodeSuccess(uint retcode)
+{
+   return (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL);
 }
 
 ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
@@ -218,21 +228,30 @@ void ProcessPollResponse(const string &resp)
    double normSl = sl > 0 ? NormalizeDouble(sl, digits) : 0.0;
    double normTp = tp > 0 ? NormalizeDouble(tp, digits) : 0.0;
 
-   trade.SetExpertMagicNumber(InpMagicNumber);
-   trade.SetDeviationInPoints(InpSlippagePts);
-
    if(action == "OPEN")
    {
-      string comment = "SBT:" + positionId;
-      bool sent = false;
-      if(side == "LONG")
-         sent = trade.Buy(lots, sym, 0.0, normSl, normTp, comment);
-      else
-         sent = trade.Sell(lots, sym, 0.0, normSl, normTp, comment);
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
 
-      ulong dealTicket = trade.ResultOrder();
-      double execPrice = trade.ResultPrice();
-      string msg = sent ? ("MT5 Retcode " + IntegerToString(trade.ResultRetcode())) : trade.ResultRetcodeDescription();
+      bool isBuy = (side == "LONG");
+      req.action       = TRADE_ACTION_DEAL;
+      req.symbol       = sym;
+      req.volume       = lots;
+      req.type         = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      req.price        = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+      req.sl           = normSl;
+      req.tp           = normTp;
+      req.deviation    = (ulong)InpSlippagePts;
+      req.magic        = (ulong)InpMagicNumber;
+      req.comment      = "SBT:" + positionId;
+      req.type_filling = ResolveFillingMode(sym);
+
+      bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      ulong dealTicket = res.order > 0 ? res.order : res.deal;
+      double execPrice = res.price;
+      string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
       AckOrder(orderId, sent, dealTicket, execPrice, msg);
       return;
    }
@@ -240,13 +259,25 @@ void ProcessPollResponse(const string &resp)
    if(action == "MODIFY_SLTP")
    {
       ulong posTicket = FindOpenTicketByTag(positionId, sym);
-      if(posTicket == 0)
+      if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for modify");
          return;
       }
-      bool ok = trade.PositionModify(posTicket, normSl, normTp);
-      string msg = ok ? "SL/TP modified in MT5" : trade.ResultRetcodeDescription();
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+
+      req.action   = TRADE_ACTION_SLTP;
+      req.position = posTicket;
+      req.symbol   = PositionGetString(POSITION_SYMBOL);
+      req.sl       = normSl;
+      req.tp       = normTp;
+      req.magic    = (ulong)InpMagicNumber;
+
+      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      string msg = ok ? "SL/TP modified in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, 0.0, msg);
       return;
    }
@@ -254,14 +285,33 @@ void ProcessPollResponse(const string &resp)
    if(action == "CLOSE")
    {
       ulong posTicket = FindOpenTicketByTag(positionId, sym);
-      if(posTicket == 0)
+      if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for close");
          return;
       }
-      bool ok = trade.PositionClose(posTicket, InpSlippagePts);
-      double closePx = trade.ResultPrice();
-      string msg = ok ? "Position closed in MT5" : trade.ResultRetcodeDescription();
+      string posSym  = PositionGetString(POSITION_SYMBOL);
+      double posVol  = PositionGetDouble(POSITION_VOLUME);
+      long   posType = PositionGetInteger(POSITION_TYPE);
+
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+
+      req.action       = TRADE_ACTION_DEAL;
+      req.position     = posTicket;
+      req.symbol       = posSym;
+      req.volume       = posVol;
+      req.type         = (posType == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+      req.price        = SymbolInfoDouble(posSym, (req.type == ORDER_TYPE_BUY) ? SYMBOL_ASK : SYMBOL_BID);
+      req.deviation    = (ulong)InpSlippagePts;
+      req.magic        = (ulong)InpMagicNumber;
+      req.type_filling = ResolveFillingMode(posSym);
+
+      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      double closePx = res.price;
+      string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, closePx, msg);
    }
 }
