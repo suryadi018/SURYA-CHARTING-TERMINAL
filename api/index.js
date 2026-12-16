@@ -4223,8 +4223,29 @@ function createApiApp() {
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
       const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
-      const originUrl = process.env.APP_URL?.trim() || `${proto}://${host}`;
+      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim();
+      const requestedOriginRaw = typeof req.query.origin === "string" ? req.query.origin.trim() : "";
+      let originUrl = "";
+      if (requestedOriginRaw) {
+        try {
+          const parsed = new URL(requestedOriginRaw);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            originUrl = parsed.origin;
+          }
+        } catch {
+        }
+      }
+      if (!originUrl) {
+        const isLocalHost = !host || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+        if (!isLocalHost) {
+          originUrl = `${proto}://${host}`;
+        } else {
+          originUrl = process.env.APP_URL?.trim() || `${proto}://${host || "localhost:3000"}`;
+        }
+      }
+      if (!requestedOriginRaw || /^https:\/\/ais-dev-/i.test(originUrl)) {
+        originUrl = originUrl.replace(/^https:\/\/ais-dev-/i, "https://ais-pre-");
+      }
       const code = generateMql5BridgeEa({
         originUrl,
         mt5Login: ws.mt5Config.mt5Login,

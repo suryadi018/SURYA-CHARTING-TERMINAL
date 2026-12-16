@@ -260,7 +260,26 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     assert.equal(ackJson.order.status, 'EXECUTED');
     assert.equal(ackJson.order.mt5Ticket, 77441122);
 
-    // 7. Disconnect cleans up
+    // 7. EA script resolves forwarded public host and normalizes ais-dev to ais-pre
+    const eaForwardedRes = await fetch(`${baseUrl}/api/mt5/ea-script`, {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'surya-charting-terminal.vercel.app',
+      },
+    });
+    assert.equal(eaForwardedRes.status, 200);
+    const eaForwardedJson = (await eaForwardedRes.json()) as { originUrl: string; code: string };
+    assert.equal(eaForwardedJson.originUrl, 'https://surya-charting-terminal.vercel.app');
+    assert.match(eaForwardedJson.code, /InpBridgeBaseUrl = "https:\/\/surya-charting-terminal\.vercel\.app"/);
+
+    const eaDevNormalizedRes = await fetch(
+      `${baseUrl}/api/mt5/ea-script?origin=${encodeURIComponent('https://ais-dev-demo-123.asia-east1.run.app')}`
+    );
+    assert.equal(eaDevNormalizedRes.status, 200);
+    const eaDevNormalizedJson = (await eaDevNormalizedRes.json()) as { originUrl: string };
+    assert.equal(eaDevNormalizedJson.originUrl, 'https://ais-pre-demo-123.asia-east1.run.app');
+
+    // 8. Disconnect cleans up
     const delRes = await fetch(`${baseUrl}/api/mt5/config`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
     const delJson = (await delRes.json()) as { config: { enabled: boolean; hasKey: boolean } };

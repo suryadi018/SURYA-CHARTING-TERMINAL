@@ -1218,11 +1218,51 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, logActivity]
   );
 
+  const restoreMt5OnServerFromCloud = useCallback(async () => {
+    const uid = firebaseUidRef.current;
+    const verifier = mt5CloudVerifierRef.current;
+    const cfg = mt5ConfigRef.current;
+    if (!uid || !verifier?.keyHash || !verifier?.keySalt || !cfg.mt5Login) return null;
+    try {
+      const restoreRes = await apiFetch('/api/mt5/restore', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: Boolean(cfg.enabled),
+          mt5Login: cfg.mt5Login,
+          symbolSuffix: cfg.symbolSuffix || '',
+          magicNumber: cfg.magicNumber || 202605,
+          slippagePoints: cfg.slippagePoints || 30,
+          executionMode: cfg.executionMode || 'BRIDGE_EA',
+          metaApiAccountId: cfg.metaApiAccountId || '',
+          keyHash: verifier.keyHash,
+          keySalt: verifier.keySalt,
+          keyHint: verifier.keyHint || '',
+        }),
+      });
+      if (!restoreRes.ok) return null;
+      return await safeParseJson(restoreRes);
+    } catch {
+      return null;
+    }
+  }, [apiFetch]);
+
   const refreshMt5Status = useCallback(async () => {
     try {
       const res = await apiFetch('/api/mt5/config');
       if (!res.ok) return;
-      const data = await safeParseJson(res);
+      let data = await safeParseJson(res);
+      if (
+        data?.config &&
+        !data.config.hasKey &&
+        firebaseUidRef.current &&
+        mt5CloudVerifierRef.current?.keyHash &&
+        mt5ConfigRef.current.mt5Login
+      ) {
+        const restored = await restoreMt5OnServerFromCloud();
+        if (restored?.config) {
+          data = restored;
+        }
+      }
       if (data?.config) {
         setMt5Config((prev) => {
           const merged: Mt5BridgeConfig = data.config.hasKey
@@ -1271,7 +1311,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore transient MT5 poll errors
     }
-  }, [apiFetch]);
+  }, [apiFetch, restoreMt5OnServerFromCloud]);
 
   useEffect(() => {
     void refreshMt5Status();
@@ -1368,10 +1408,19 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       if (!mt5ConfigRef.current.enabled || !mt5ConfigRef.current.hasKey) {
         return null;
       }
-      const res = await apiFetch('/api/mt5/orders', {
+      let res = await apiFetch('/api/mt5/orders', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      if (res.status === 400 && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
+        const restored = await restoreMt5OnServerFromCloud();
+        if (restored?.config?.enabled) {
+          res = await apiFetch('/api/mt5/orders', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+        }
+      }
       const data = await safeParseJson(res);
       if (!res.ok) {
         setErrorBanner(data.error || 'Gagal mengirim sinyal ke MT5');
@@ -1399,7 +1448,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       setNotifications((prev) => [notif, ...prev].slice(0, 100));
       return order;
     },
-    [apiFetch]
+    [apiFetch, restoreMt5OnServerFromCloud]
   );
 
   const savePositions = useCallback(

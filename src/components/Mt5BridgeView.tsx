@@ -64,10 +64,13 @@ export function Mt5BridgeView() {
   const [disconnecting, setDisconnecting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const defaultOrigin =
+    typeof window !== 'undefined'
+      ? window.location.origin.replace(/^https:\/\/ais-dev-/i, 'https://ais-pre-')
+      : '';
   const [eaCode, setEaCode] = useState('');
-  const [originUrl, setOriginUrl] = useState(
-    typeof window !== 'undefined' ? window.location.origin : ''
-  );
+  const [originUrl, setOriginUrl] = useState(defaultOrigin);
+  const [customBridgeUrl, setCustomBridgeUrl] = useState('');
   const [eaFilename, setEaFilename] = useState('SBT_MT5_AutoBridge.mq5');
   const [showEaCode, setShowEaCode] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'ea' | null>(null);
@@ -97,7 +100,9 @@ export function Mt5BridgeView() {
 
   const loadEaScript = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/mt5/ea-script');
+      const targetOrigin = customBridgeUrl.trim() || defaultOrigin;
+      const qs = targetOrigin ? `?origin=${encodeURIComponent(targetOrigin)}` : '';
+      const res = await apiFetch(`/api/mt5/ea-script${qs}`);
       if (!res.ok) return;
       const data = await safeParseJson(res);
       if (data?.code) setEaCode(data.code);
@@ -106,7 +111,7 @@ export function Mt5BridgeView() {
     } catch {
       // ignore script fetch failure
     }
-  }, [apiFetch]);
+  }, [apiFetch, customBridgeUrl, defaultOrigin]);
 
   useEffect(() => {
     void loadEaScript();
@@ -617,6 +622,28 @@ export function Mt5BridgeView() {
                 {copiedTarget === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               </button>
             </div>
+            <div className="pt-1 flex items-center gap-1.5">
+              <input
+                type="url"
+                aria-label="Ganti target URL server EA"
+                value={customBridgeUrl}
+                onChange={(e) => setCustomBridgeUrl(e.target.value)}
+                placeholder="Opsional: ganti target URL EA (mis. Vercel)"
+                className="w-full bg-[#131B2B] border border-slate-800 focus:border-amber-400 focus:outline-none rounded px-2 py-1 font-mono text-[10px] text-slate-200"
+              />
+              {customBridgeUrl && (
+                <button
+                  type="button"
+                  onClick={() => setCustomBridgeUrl('')}
+                  className="px-2 py-1 text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded shrink-0"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+            <p className="text-[10px] text-slate-500">
+              URL WebRequest MT5 &amp; <span className="font-mono text-slate-400">InpBridgeBaseUrl</span> harus sama dengan alamat web yang Anda buka.
+            </p>
           </div>
 
           <div className="bg-[#090E18] border border-slate-800/80 rounded p-3 space-y-1.5">
