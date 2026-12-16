@@ -2860,6 +2860,13 @@ var store = {
     guest: createDefaultWorkspace()
   }
 };
+function getCloudKvConfig() {
+  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
+  const token = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+var KV_STORE_KEY = "sbt_store_v1";
 function loadStore() {
   try {
     if (!import_node_fs2.default.existsSync(DATA_DIR)) {
@@ -2882,6 +2889,57 @@ function loadStore() {
     console.error("[Store] Failed to load sbt-store.json, using fresh workspace:", err);
   }
 }
+async function syncStoreFromCloudKv() {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(kv.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["GET", KV_STORE_KEY]),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data?.result || typeof data.result !== "string") return;
+    const parsed = JSON.parse(data.result);
+    if (parsed && typeof parsed === "object") {
+      store = {
+        users: { ...store.users, ...parsed.users || {} },
+        workspaces: { ...store.workspaces, ...parsed.workspaces || {} }
+      };
+      if (!store.workspaces.guest) {
+        store.workspaces.guest = createDefaultWorkspace();
+      }
+    }
+  } catch {
+  }
+}
+async function saveStoreToCloudKv() {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    await fetch(kv.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["SET", KV_STORE_KEY, JSON.stringify(store)]),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+  } catch {
+  }
+}
 function saveStore() {
   try {
     if (!import_node_fs2.default.existsSync(DATA_DIR)) {
@@ -2893,6 +2951,10 @@ function saveStore() {
   } catch (err) {
     console.error("[Store] Failed to persist sbt-store.json:", err);
   }
+}
+async function saveStoreAsync() {
+  saveStore();
+  await saveStoreToCloudKv();
 }
 loadStore();
 function hashPassword(password, salt) {
@@ -3936,6 +3998,10 @@ function createApiApp() {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save alerts" });
     }
   });
+  app.use("/api/mt5", async (_req, _res, next) => {
+    await syncStoreFromCloudKv();
+    next();
+  });
   app.get("/api/mt5/config", async (req, res) => {
     try {
       const uid = await resolveRequestUserId(req);
@@ -4001,7 +4067,7 @@ function createApiApp() {
         metaApiAccountId,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      saveStore();
+      await saveStoreAsync();
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         cloudVerifier: secretHash && secretSalt ? { keyHash: secretHash, keySalt: secretSalt, keyHint: keyHint || "" } : void 0,
@@ -4049,7 +4115,7 @@ function createApiApp() {
         metaApiAccountId,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      saveStore();
+      await saveStoreAsync();
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         telemetry: computeLiveMt5Telemetry(ws),
@@ -4065,7 +4131,7 @@ function createApiApp() {
       const ws = getWorkspace(uid);
       ws.mt5Config = createDefaultMt5Config();
       ws.mt5Telemetry = createDefaultMt5Telemetry();
-      saveStore();
+      await saveStoreAsync();
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         telemetry: computeLiveMt5Telemetry(ws)
@@ -4146,7 +4212,7 @@ function createApiApp() {
         }
       }
       ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
-      saveStore();
+      await saveStoreAsync();
       res.status(201).json({ order });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to queue MT5 order" });
@@ -4171,7 +4237,7 @@ function createApiApp() {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to generate MT5 EA script" });
     }
   });
-  app.post("/api/mt5/bridge/heartbeat", (req, res) => {
+  app.post("/api/mt5/bridge/heartbeat", async (req, res) => {
     const mt5Login = String(req.headers["x-mt5-login"] || "");
     const mt5Key = String(req.headers["x-mt5-key"] || "");
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -4195,10 +4261,10 @@ function createApiApp() {
       terminalVersion: b.terminalVersion !== void 0 ? String(b.terminalVersion).slice(0, 32) : match.workspace.mt5Telemetry?.terminalVersion,
       metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
     };
-    saveStore();
+    await saveStoreAsync();
     res.json({ ok: true, serverTime: nowIso });
   });
-  app.post("/api/mt5/bridge/poll", (req, res) => {
+  app.post("/api/mt5/bridge/poll", async (req, res) => {
     const mt5Login = String(req.headers["x-mt5-login"] || "");
     const mt5Key = String(req.headers["x-mt5-key"] || "");
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -4224,7 +4290,7 @@ function createApiApp() {
     order.status = "SENT";
     order.updatedAt = nowIso;
     order.brokerMessage = "Dikirim ke terminal MT5...";
-    saveStore();
+    await saveStoreAsync();
     res.json({
       hasOrder: true,
       id: order.id,
@@ -4239,7 +4305,7 @@ function createApiApp() {
       mt5Ticket: order.mt5Ticket || 0
     });
   });
-  app.post("/api/mt5/bridge/ack", (req, res) => {
+  app.post("/api/mt5/bridge/ack", async (req, res) => {
     const mt5Login = String(req.headers["x-mt5-login"] || "");
     const mt5Key = String(req.headers["x-mt5-key"] || "");
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -4266,7 +4332,7 @@ function createApiApp() {
       order.brokerMessage = executed ? "Tereksekusi di MT5" : "Eksekusi MT5 gagal";
     }
     order.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    saveStore();
+    await saveStoreAsync();
     res.json({ ok: true, order });
   });
   app.use("/api", (_req, res) => {

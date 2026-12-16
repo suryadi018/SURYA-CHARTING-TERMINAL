@@ -294,6 +294,15 @@ let store: StoreData = {
   },
 };
 
+function getCloudKvConfig(): { url: string; token: string } | null {
+  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const token = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+const KV_STORE_KEY = 'sbt_store_v1';
+
 function loadStore() {
   try {
     if (!fs.existsSync(DATA_DIR)) {
@@ -317,6 +326,61 @@ function loadStore() {
   }
 }
 
+export async function syncStoreFromCloudKv(): Promise<void> {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(kv.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['GET', KV_STORE_KEY]),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return;
+    const data = (await res.json().catch(() => null)) as { result?: string | null } | null;
+    if (!data?.result || typeof data.result !== 'string') return;
+    const parsed = JSON.parse(data.result) as StoreData;
+    if (parsed && typeof parsed === 'object') {
+      store = {
+        users: { ...store.users, ...(parsed.users || {}) },
+        workspaces: { ...store.workspaces, ...(parsed.workspaces || {}) },
+      };
+      if (!store.workspaces.guest) {
+        store.workspaces.guest = createDefaultWorkspace();
+      }
+    }
+  } catch {
+    // fallback to local in-memory/tmp store cleanly
+  }
+}
+
+export async function saveStoreToCloudKv(): Promise<void> {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    await fetch(kv.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['SET', KV_STORE_KEY, JSON.stringify(store)]),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+  } catch {
+    // ignore transient KV write errors
+  }
+}
+
 export function saveStore() {
   try {
     if (!fs.existsSync(DATA_DIR)) {
@@ -328,6 +392,11 @@ export function saveStore() {
   } catch (err) {
     console.error('[Store] Failed to persist sbt-store.json:', err);
   }
+}
+
+export async function saveStoreAsync(): Promise<void> {
+  saveStore();
+  await saveStoreToCloudKv();
 }
 
 loadStore();

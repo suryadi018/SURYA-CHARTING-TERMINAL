@@ -242,6 +242,29 @@ const DEFAULT_MT5_TELEMETRY: Mt5AccountTelemetry = {
   lastHeartbeatAt: null,
 };
 
+function mergeMt5TelemetrySafe(
+  prev: Mt5AccountTelemetry,
+  incoming: Mt5AccountTelemetry
+): Mt5AccountTelemetry {
+  const prevMs = prev.lastHeartbeatAt ? Date.parse(prev.lastHeartbeatAt) : 0;
+  const incMs = incoming.lastHeartbeatAt ? Date.parse(incoming.lastHeartbeatAt) : 0;
+  if (prevMs > 0 && incMs === 0) {
+    return {
+      ...prev,
+      connected: Date.now() - prevMs <= 45_000,
+      metaApiConfigured: incoming.metaApiConfigured ?? prev.metaApiConfigured,
+    };
+  }
+  if (prevMs > incMs) {
+    return {
+      ...prev,
+      connected: Date.now() - prevMs <= 45_000,
+      metaApiConfigured: incoming.metaApiConfigured ?? prev.metaApiConfigured,
+    };
+  }
+  return JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming;
+}
+
 const TerminalContext = createContext<TerminalContextValue | null>(null);
 
 export function TerminalProvider({ children }: { children: React.ReactNode }) {
@@ -678,7 +701,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                     mt5ConfigRef.current = restored.config;
                     setMt5Config(restored.config);
                   }
-                  if (restored?.telemetry) setMt5Telemetry(restored.telemetry);
+                  if (restored?.telemetry) {
+                    setMt5Telemetry((prev) => mergeMt5TelemetrySafe(prev, restored.telemetry));
+                  }
                   if (Array.isArray(restored?.orders) && restored.orders.length > 0) {
                     setMt5Orders(restored.orders);
                   }
@@ -699,7 +724,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                   return merged;
                 });
               }
-              if (d?.telemetry) setMt5Telemetry(d.telemetry);
+              if (d?.telemetry) {
+                setMt5Telemetry((prev) => mergeMt5TelemetrySafe(prev, d.telemetry));
+              }
               if (Array.isArray(d?.orders) && d.orders.length > 0) {
                 setMt5Orders(d.orders);
               }
@@ -1198,15 +1225,20 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       const data = await safeParseJson(res);
       if (data?.config) {
         setMt5Config((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(data.config)) return prev;
-          mt5ConfigRef.current = data.config;
-          return data.config;
+          const merged: Mt5BridgeConfig = data.config.hasKey
+            ? data.config
+            : {
+                ...prev,
+                mt5Login: data.config.mt5Login || prev.mt5Login,
+                enabled: data.config.mt5Login ? data.config.enabled : prev.enabled,
+              };
+          if (JSON.stringify(prev) === JSON.stringify(merged)) return prev;
+          mt5ConfigRef.current = merged;
+          return merged;
         });
       }
       if (data?.telemetry) {
-        setMt5Telemetry((prev) =>
-          JSON.stringify(prev) === JSON.stringify(data.telemetry) ? prev : data.telemetry
-        );
+        setMt5Telemetry((prev) => mergeMt5TelemetrySafe(prev, data.telemetry));
       }
       if (Array.isArray(data?.orders)) {
         const prevMap = new Map(mt5OrdersRef.current.map((o) => [o.id, o]));

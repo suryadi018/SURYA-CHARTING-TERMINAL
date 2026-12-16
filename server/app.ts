@@ -34,6 +34,8 @@ import {
   hashPassword,
   sanitizeMt5Config,
   saveStore,
+  saveStoreAsync,
+  syncStoreFromCloudKv,
   updateUserAccount,
   upsertGoogleUser,
   type UserWorkspace,
@@ -615,6 +617,11 @@ export function createApiApp(): express.Express {
   // ==========================================
   // 6. MT5 AUTO-SYNC BRIDGE & ORDER QUEUE API
   // ==========================================
+  app.use('/api/mt5', async (_req, _res, next) => {
+    await syncStoreFromCloudKv();
+    next();
+  });
+
   app.get('/api/mt5/config', async (req, res) => {
     try {
       const uid = await resolveRequestUserId(req);
@@ -690,7 +697,7 @@ export function createApiApp(): express.Express {
         metaApiAccountId,
         updatedAt: new Date().toISOString(),
       };
-      saveStore();
+      await saveStoreAsync();
 
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
@@ -748,7 +755,7 @@ export function createApiApp(): express.Express {
         metaApiAccountId,
         updatedAt: new Date().toISOString(),
       };
-      saveStore();
+      await saveStoreAsync();
 
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
@@ -766,7 +773,7 @@ export function createApiApp(): express.Express {
       const ws = getWorkspace(uid);
       ws.mt5Config = createDefaultMt5Config();
       ws.mt5Telemetry = createDefaultMt5Telemetry();
-      saveStore();
+      await saveStoreAsync();
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         telemetry: computeLiveMt5Telemetry(ws),
@@ -858,7 +865,7 @@ export function createApiApp(): express.Express {
       }
 
       ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
-      saveStore();
+      await saveStoreAsync();
       res.status(201).json({ order });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to queue MT5 order' });
@@ -886,7 +893,7 @@ export function createApiApp(): express.Express {
   });
 
   // External MT5 Terminal Bridge Routes (authenticated via X-MT5-Login + X-MT5-Key)
-  app.post('/api/mt5/bridge/heartbeat', (req, res) => {
+  app.post('/api/mt5/bridge/heartbeat', async (req, res) => {
     const mt5Login = String(req.headers['x-mt5-login'] || '');
     const mt5Key = String(req.headers['x-mt5-key'] || '');
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -914,11 +921,11 @@ export function createApiApp(): express.Express {
         b.terminalVersion !== undefined ? String(b.terminalVersion).slice(0, 32) : match.workspace.mt5Telemetry?.terminalVersion,
       metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim()),
     };
-    saveStore();
+    await saveStoreAsync();
     res.json({ ok: true, serverTime: nowIso });
   });
 
-  app.post('/api/mt5/bridge/poll', (req, res) => {
+  app.post('/api/mt5/bridge/poll', async (req, res) => {
     const mt5Login = String(req.headers['x-mt5-login'] || '');
     const mt5Key = String(req.headers['x-mt5-key'] || '');
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -947,7 +954,7 @@ export function createApiApp(): express.Express {
     order.status = 'SENT';
     order.updatedAt = nowIso;
     order.brokerMessage = 'Dikirim ke terminal MT5...';
-    saveStore();
+    await saveStoreAsync();
 
     res.json({
       hasOrder: true,
@@ -964,7 +971,7 @@ export function createApiApp(): express.Express {
     });
   });
 
-  app.post('/api/mt5/bridge/ack', (req, res) => {
+  app.post('/api/mt5/bridge/ack', async (req, res) => {
     const mt5Login = String(req.headers['x-mt5-login'] || '');
     const mt5Key = String(req.headers['x-mt5-key'] || '');
     const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
@@ -993,7 +1000,7 @@ export function createApiApp(): express.Express {
       order.brokerMessage = executed ? 'Tereksekusi di MT5' : 'Eksekusi MT5 gagal';
     }
     order.updatedAt = new Date().toISOString();
-    saveStore();
+    await saveStoreAsync();
 
     res.json({ ok: true, order });
   });
