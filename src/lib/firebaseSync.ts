@@ -43,6 +43,7 @@ import type {
   DrawingObject,
   DrawingToolbarPrefs,
   Mt5BridgeConfig,
+  Mt5CloudVerifier,
   Mt5OrderCommand,
   PortfolioPosition,
   SavedChartLayout,
@@ -137,7 +138,7 @@ export interface CloudWorkspaceSnapshot {
   watchlists: Watchlist[];
   alerts: TerminalAlert[];
   notifications: AppNotification[];
-  mt5Bridge?: Partial<Mt5BridgeConfig>;
+  mt5Bridge?: Partial<Mt5BridgeConfig> & Partial<Mt5CloudVerifier>;
 }
 
 const cloudSyncedDrawingIds = new Set<string>();
@@ -243,7 +244,7 @@ function parseRootDoc(
       : fallback.notifications,
     mt5Bridge:
       data.mt5Bridge && typeof data.mt5Bridge === 'object'
-        ? (data.mt5Bridge as Partial<Mt5BridgeConfig>)
+        ? (data.mt5Bridge as Partial<Mt5BridgeConfig> & Partial<Mt5CloudVerifier>)
         : fallback.mt5Bridge,
   };
 }
@@ -319,24 +320,28 @@ export async function bootstrapCloudWorkspace(
 
   try {
     const [dSnap, pSnap, tSnap, aSnap, mSnap] = await Promise.all([
-      getDocs(query(collection(db, 'users', uid, 'drawings'), where('ownerId', '==', uid), limit(300))),
-      getDocs(query(collection(db, 'users', uid, 'positions'), where('ownerId', '==', uid), limit(250))),
+      getDocs(query(collection(db, 'users', uid, 'drawings'), where('ownerId', '==', uid), limit(500))),
+      getDocs(query(collection(db, 'users', uid, 'positions'), where('ownerId', '==', uid), limit(500))),
       getDocs(query(collection(db, 'users', uid, 'chatThreads'), where('ownerId', '==', uid), limit(50))),
-      getDocs(query(collection(db, 'users', uid, 'activityHistory'), where('ownerId', '==', uid), limit(150))),
+      getDocs(query(collection(db, 'users', uid, 'activityHistory'), where('ownerId', '==', uid), limit(300))),
       getDocs(query(collection(db, 'users', uid, 'mt5Orders'), where('ownerId', '==', uid), limit(100))),
     ]);
 
     cloudSyncedDrawingIds.clear();
-    cloudDrawings = dSnap.docs.map((d) => {
-      cloudSyncedDrawingIds.add(d.id);
-      return deserializeDrawingFromCloud(d.data());
-    });
+    cloudDrawings = dSnap.docs
+      .map((d) => {
+        cloudSyncedDrawingIds.add(d.id);
+        return deserializeDrawingFromCloud(d.data());
+      })
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
     cloudSyncedPositionIds.clear();
-    cloudPositions = pSnap.docs.map((d) => {
-      cloudSyncedPositionIds.add(d.id);
-      return deserializePositionFromCloud(d.data());
-    });
+    cloudPositions = pSnap.docs
+      .map((d) => {
+        cloudSyncedPositionIds.add(d.id);
+        return deserializePositionFromCloud(d.data());
+      })
+      .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 
     cloudSyncedThreadIds.clear();
     cloudThreads = tSnap.docs
@@ -460,13 +465,15 @@ export function subscribeUserCloudWorkspace(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'users', uid, 'drawings'), where('ownerId', '==', uid), limit(300)),
+      query(collection(db, 'users', uid, 'drawings'), where('ownerId', '==', uid), limit(500)),
       (snap) => {
         cloudSyncedDrawingIds.clear();
-        const items = snap.docs.map((d) => {
-          cloudSyncedDrawingIds.add(d.id);
-          return deserializeDrawingFromCloud(d.data());
-        });
+        const items = snap.docs
+          .map((d) => {
+            cloudSyncedDrawingIds.add(d.id);
+            return deserializeDrawingFromCloud(d.data());
+          })
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         callbacks.onDrawings(items);
       },
       (err) => {
@@ -478,7 +485,7 @@ export function subscribeUserCloudWorkspace(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'users', uid, 'positions'), where('ownerId', '==', uid), limit(250)),
+      query(collection(db, 'users', uid, 'positions'), where('ownerId', '==', uid), limit(500)),
       (snap) => {
         cloudSyncedPositionIds.clear();
         const items = snap.docs
@@ -518,7 +525,7 @@ export function subscribeUserCloudWorkspace(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'users', uid, 'activityHistory'), where('ownerId', '==', uid), limit(150)),
+      query(collection(db, 'users', uid, 'activityHistory'), where('ownerId', '==', uid), limit(300)),
       (snap) => {
         const items = snap.docs
           .map((d) => deserializeActivityFromCloud(d.data()))

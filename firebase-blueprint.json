@@ -64,7 +64,7 @@
         },
         "mt5Bridge": {
           "type": "object",
-          "description": "Non-secret MT5 auto-sync settings (never stores MT5 password or bridge key)."
+          "description": "MT5 auto-sync settings plus irreversible scrypt keyHash/keySalt/keyHint verifier (never stores plaintext MT5 password or bridge key)."
         },
         "layouts": {
           "type": "array"

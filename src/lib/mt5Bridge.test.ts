@@ -69,6 +69,25 @@ test('Cloud sanitization strips MT5 secrets and round-trips Mt5OrderCommand', ()
   assert.equal(dirtyMeta.mt5Login, '88990011');
   assert.equal(dirtyMeta.symbolSuffix, 'm');
 
+  const withVerifier = sanitizeMt5BridgeForCloud(
+    {
+      enabled: true,
+      mt5Login: '414445651',
+      symbolSuffix: 'm',
+      magicNumber: 202605,
+      slippagePoints: 30,
+      executionMode: 'BRIDGE_EA',
+    },
+    {
+      keyHash: 'a'.repeat(128),
+      keySalt: 'b'.repeat(32),
+      keyHint: '••••5651',
+    }
+  );
+  assert.equal(withVerifier.keyHash, 'a'.repeat(128));
+  assert.equal(withVerifier.keySalt, 'b'.repeat(32));
+  assert.equal(withVerifier.keyHint, '••••5651');
+
   const cmd: Mt5OrderCommand = {
     id: 'mt5o_100',
     positionId: 'pos_200',
@@ -120,13 +139,31 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
       }),
     });
     assert.equal(saveCfgRes.status, 200);
-    const saveCfgJson = (await saveCfgRes.json()) as { config: Record<string, unknown> };
+    const saveCfgJson = (await saveCfgRes.json()) as {
+      config: Record<string, unknown>;
+      cloudVerifier?: { keyHash: string; keySalt: string; keyHint: string };
+    };
     assert.equal(saveCfgJson.config.enabled, true);
     assert.equal(saveCfgJson.config.mt5Login, '99887766');
     assert.equal(saveCfgJson.config.hasKey, true);
     assert.equal(saveCfgJson.config.keyHint, '••••9988');
     assert.equal(JSON.stringify(saveCfgJson).includes('SuperKey9988'), false);
     assert.equal('secretHash' in saveCfgJson.config, false);
+    assert.ok(saveCfgJson.cloudVerifier?.keyHash && saveCfgJson.cloudVerifier.keyHash.length >= 64);
+    assert.ok(saveCfgJson.cloudVerifier?.keySalt && saveCfgJson.cloudVerifier.keySalt.length >= 16);
+
+    // 2b. Unauthenticated restore is rejected with 401
+    const guestRestoreRes = await fetch(`${baseUrl}/api/mt5/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: true,
+        mt5Login: '99887766',
+        keyHash: saveCfgJson.cloudVerifier?.keyHash,
+        keySalt: saveCfgJson.cloudVerifier?.keySalt,
+      }),
+    });
+    assert.equal(guestRestoreRes.status, 401);
 
     // 3. Queue an order from web
     const queueRes = await fetch(`${baseUrl}/api/mt5/orders`, {

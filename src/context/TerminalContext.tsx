@@ -8,7 +8,7 @@ import {
   diffDrawingsForCloud,
   sanitizeMt5BridgeForCloud,
 } from '../lib/cloudSyncUtils';
-import { googleSignIn, initAuth, logoutGoogle } from '../lib/firebaseAuth';
+import { getAccessToken, googleSignIn, initAuth, logoutGoogle } from '../lib/firebaseAuth';
 import {
   bootstrapCloudWorkspace,
   deleteActivityEntryFromCloud,
@@ -37,6 +37,7 @@ import type {
   MarketQuote,
   Mt5AccountTelemetry,
   Mt5BridgeConfig,
+  Mt5CloudVerifier,
   Mt5OrderAction,
   Mt5OrderCommand,
   NavSection,
@@ -323,6 +324,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   mt5ConfigRef.current = mt5Config;
   const mt5OrdersRef = useRef(mt5Orders);
   mt5OrdersRef.current = mt5Orders;
+  const mt5CloudVerifierRef = useRef<Mt5CloudVerifier | null>(null);
 
   const lastSyncedDrawingsRef = useRef<DrawingObject[]>([]);
   const drawingSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,8 +346,16 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   const apiFetch = useCallback(async (url: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
-    if (tokenRef.current) {
-      headers.set('Authorization', `Bearer ${tokenRef.current}`);
+    let bearer = tokenRef.current;
+    if (firebaseUidRef.current) {
+      const fresh = await getAccessToken().catch(() => bearer);
+      if (fresh) {
+        bearer = fresh;
+        tokenRef.current = fresh;
+      }
+    }
+    if (bearer) {
+      headers.set('Authorization', `Bearer ${bearer}`);
     }
     if (init.body && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
@@ -372,7 +382,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       alerts: alertsRef.current,
       notifications: notificationsRef.current,
       mt5Bridge: mt5ConfigRef.current.mt5Login
-        ? sanitizeMt5BridgeForCloud(mt5ConfigRef.current)
+        ? sanitizeMt5BridgeForCloud(mt5ConfigRef.current, mt5CloudVerifierRef.current || undefined)
         : undefined,
     };
   }, []);
@@ -539,11 +549,24 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     setAlerts(ws.alerts);
     setNotifications(ws.notifications);
     if (ws.mt5Bridge) {
+      const cloudKeyHash = ws.mt5Bridge.keyHash;
+      const cloudKeySalt = ws.mt5Bridge.keySalt;
+      const cloudKeyHint = ws.mt5Bridge.keyHint;
+      if (cloudKeyHash && cloudKeySalt) {
+        mt5CloudVerifierRef.current = {
+          keyHash: cloudKeyHash,
+          keySalt: cloudKeySalt,
+          keyHint: cloudKeyHint,
+        };
+      }
       setMt5Config((prev) => {
+        const nextHasKey = Boolean(cloudKeyHash && cloudKeySalt) || prev.hasKey;
         const next: Mt5BridgeConfig = {
           ...prev,
           enabled: Boolean(ws.mt5Bridge?.enabled),
           mt5Login: ws.mt5Bridge?.mt5Login || prev.mt5Login,
+          hasKey: nextHasKey,
+          keyHint: cloudKeyHint || prev.keyHint,
           symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prev.symbolSuffix,
           magicNumber: ws.mt5Bridge?.magicNumber ?? prev.magicNumber,
           slippagePoints: ws.mt5Bridge?.slippagePoints ?? prev.slippagePoints,
@@ -607,6 +630,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           if (bootstrappedUidRef.current !== fbUser.uid) return;
           applyCloudWorkspace(boot.workspace, fbUser.uid);
           lastSyncedDrawingsRef.current = boot.drawings;
+          drawingsRef.current = boot.drawings;
+          positionsRef.current = boot.positions;
           setDrawings(boot.drawings);
           setPositions(boot.positions);
           setChatThreads(boot.chatThreads);
@@ -616,17 +641,63 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           }
           setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
 
-          // Also refresh MT5 server key status + live telemetry
+          // Also refresh MT5 server key status + live telemetry, auto-restoring from Google Cloud verifier when needed
           apiFetch('/api/mt5/config')
             .then(async (res) => {
               if (!res.ok) return;
               const d = await safeParseJson(res);
+              const cloudMt5 = boot.workspace.mt5Bridge;
+              const needsCloudRestore = Boolean(
+                cloudMt5?.mt5Login &&
+                  cloudMt5?.keyHash &&
+                  cloudMt5?.keySalt &&
+                  (!d?.config?.hasKey ||
+                    d.config.mt5Login !== cloudMt5.mt5Login ||
+                    Boolean(d.config.enabled) !== Boolean(cloudMt5.enabled))
+              );
+
+              if (needsCloudRestore && cloudMt5) {
+                const restoreRes = await apiFetch('/api/mt5/restore', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    enabled: Boolean(cloudMt5.enabled),
+                    mt5Login: cloudMt5.mt5Login,
+                    symbolSuffix: cloudMt5.symbolSuffix || '',
+                    magicNumber: cloudMt5.magicNumber || 202605,
+                    slippagePoints: cloudMt5.slippagePoints || 30,
+                    executionMode: cloudMt5.executionMode || 'BRIDGE_EA',
+                    metaApiAccountId: cloudMt5.metaApiAccountId || '',
+                    keyHash: cloudMt5.keyHash,
+                    keySalt: cloudMt5.keySalt,
+                    keyHint: cloudMt5.keyHint || '',
+                  }),
+                });
+                if (restoreRes.ok) {
+                  const restored = await safeParseJson(restoreRes);
+                  if (restored?.config) {
+                    mt5ConfigRef.current = restored.config;
+                    setMt5Config(restored.config);
+                  }
+                  if (restored?.telemetry) setMt5Telemetry(restored.telemetry);
+                  if (Array.isArray(restored?.orders) && restored.orders.length > 0) {
+                    setMt5Orders(restored.orders);
+                  }
+                  return;
+                }
+              }
+
               if (d?.config) {
-                setMt5Config((prev) => ({
-                  ...d.config,
-                  // If cloud synced login differs or backend is fresh, keep server hasKey truth
-                  mt5Login: d.config.mt5Login || prev.mt5Login,
-                }));
+                setMt5Config((prev) => {
+                  const merged: Mt5BridgeConfig = d.config.hasKey
+                    ? d.config
+                    : {
+                        ...prev,
+                        mt5Login: d.config.mt5Login || prev.mt5Login,
+                        enabled: d.config.mt5Login ? d.config.enabled : prev.enabled,
+                      };
+                  mt5ConfigRef.current = merged;
+                  return merged;
+                });
               }
               if (d?.telemetry) setMt5Telemetry(d.telemetry);
               if (Array.isArray(d?.orders) && d.orders.length > 0) {
@@ -644,11 +715,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             onDrawings: (cloudDrws) => {
               lastSyncedDrawingsRef.current = cloudDrws;
               if (!drawingSyncTimerRef.current) {
+                drawingsRef.current = cloudDrws;
                 setDrawings(cloudDrws);
               }
               setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
             },
             onPositions: (cloudPos) => {
+              positionsRef.current = cloudPos;
               setPositions(cloudPos);
               setCloudSyncStatus({ status: 'synced', lastSyncedAt: new Date().toISOString() });
             },
@@ -679,6 +752,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         cloudUnsubRef.current?.();
         cloudUnsubRef.current = null;
         bootstrappedUidRef.current = null;
+        mt5CloudVerifierRef.current = null;
         resetCloudSyncTrackers();
         tokenRef.current = null;
         firebaseUidRef.current = null;
@@ -692,12 +766,45 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
+    const flushPendingCloudSyncs = () => {
+      const uid = firebaseUidRef.current;
+      if (!uid) return;
+      if (drawingSyncTimerRef.current) {
+        clearTimeout(drawingSyncTimerRef.current);
+        drawingSyncTimerRef.current = null;
+        const baseline = lastSyncedDrawingsRef.current;
+        const current = drawingsRef.current;
+        const { upserts, deletes } = diffDrawingsForCloud(baseline, current);
+        if (upserts.length > 0 || deletes.length > 0) {
+          void syncDrawingsDiffToCloud(uid, baseline, current)
+            .then(() => {
+              lastSyncedDrawingsRef.current = current;
+            })
+            .catch(() => {});
+        }
+      }
+      if (layoutSyncTimerRef.current) {
+        clearTimeout(layoutSyncTimerRef.current);
+        layoutSyncTimerRef.current = null;
+        void syncWorkspacePatchToCloud(uid, { layouts: layoutsRef.current.slice(0, 25) }).catch(() => {});
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingCloudSyncs();
+      }
+    };
+    window.addEventListener('pagehide', flushPendingCloudSyncs);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const quotePoll = setInterval(refreshMarketQuotes, 1000);
     const newsPoll = setInterval(() => refreshNews(false, true), 1000);
     return () => {
+      window.removeEventListener('pagehide', flushPendingCloudSyncs);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushPendingCloudSyncs();
       cloudUnsubRef.current?.();
-      if (drawingSyncTimerRef.current) clearTimeout(drawingSyncTimerRef.current);
-      if (layoutSyncTimerRef.current) clearTimeout(layoutSyncTimerRef.current);
       unsubscribeAuth();
       clearInterval(quotePoll);
       clearInterval(newsPoll);
@@ -856,6 +963,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     cloudUnsubRef.current?.();
     cloudUnsubRef.current = null;
     bootstrappedUidRef.current = null;
+    mt5CloudVerifierRef.current = null;
     resetCloudSyncTrackers();
     await logoutGoogle().catch(() => {});
     tokenRef.current = null;
@@ -1167,12 +1275,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       }
       mt5ConfigRef.current = data.config;
       setMt5Config(data.config);
+      if (data.cloudVerifier?.keyHash && data.cloudVerifier?.keySalt) {
+        mt5CloudVerifierRef.current = data.cloudVerifier;
+      }
       if (data.telemetry) setMt5Telemetry(data.telemetry);
 
       const uid = firebaseUidRef.current;
       if (uid) {
         syncWorkspacePatchToCloud(uid, {
-          mt5Bridge: sanitizeMt5BridgeForCloud(data.config),
+          mt5Bridge: sanitizeMt5BridgeForCloud(
+            data.config,
+            data.cloudVerifier || mt5CloudVerifierRef.current || undefined
+          ),
         }).catch(() => {});
       }
 
@@ -1190,6 +1304,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   const disconnectMt5 = useCallback(async () => {
     const res = await apiFetch('/api/mt5/config', { method: 'DELETE' });
     const data = await safeParseJson(res);
+    mt5CloudVerifierRef.current = null;
     if (res.ok && data?.config) {
       mt5ConfigRef.current = data.config;
       setMt5Config(data.config);

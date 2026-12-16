@@ -451,6 +451,12 @@ export interface CloudSyncStatus {
   errorMessage?: string;
 }
 
+export interface Mt5CloudVerifier {
+  keyHash: string;
+  keySalt: string;
+  keyHint?: string;
+}
+
 export interface Mt5BridgeConfig {
   enabled: boolean;
   mt5Login: string;

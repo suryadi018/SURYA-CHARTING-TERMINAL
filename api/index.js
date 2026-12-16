@@ -2813,7 +2813,45 @@ function createDefaultWorkspace() {
       emailAddress: "",
       telegramEnabled: false,
       telegramChatId: ""
-    }
+    },
+    mt5Config: createDefaultMt5Config(),
+    mt5Telemetry: createDefaultMt5Telemetry(),
+    mt5Orders: []
+  };
+}
+function createDefaultMt5Config() {
+  return {
+    enabled: false,
+    mt5Login: "",
+    secretHash: "",
+    secretSalt: "",
+    keyHint: "",
+    symbolSuffix: "",
+    magicNumber: 202605,
+    slippagePoints: 30,
+    executionMode: "BRIDGE_EA",
+    metaApiAccountId: ""
+  };
+}
+function createDefaultMt5Telemetry() {
+  return {
+    connected: false,
+    lastHeartbeatAt: null,
+    metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
+  };
+}
+function sanitizeMt5Config(cfg) {
+  const c = cfg || createDefaultMt5Config();
+  return {
+    enabled: Boolean(c.enabled),
+    mt5Login: c.mt5Login || "",
+    hasKey: Boolean(c.secretHash && c.secretSalt),
+    keyHint: c.keyHint || void 0,
+    symbolSuffix: c.symbolSuffix || "",
+    magicNumber: Number.isFinite(c.magicNumber) ? c.magicNumber : 202605,
+    slippagePoints: Number.isFinite(c.slippagePoints) ? c.slippagePoints : 30,
+    executionMode: c.executionMode === "METAAPI_CLOUD" ? "METAAPI_CLOUD" : "BRIDGE_EA",
+    metaApiAccountId: c.metaApiAccountId || void 0
   };
 }
 var store = {
@@ -2857,6 +2895,18 @@ function saveStore() {
   }
 }
 loadStore();
+function hashPassword(password, salt) {
+  const usedSalt = salt || import_node_crypto2.default.randomBytes(16).toString("hex");
+  const hash = import_node_crypto2.default.scryptSync(password, usedSalt, 64).toString("hex");
+  return { hash, salt: usedSalt };
+}
+function verifyPassword(password, hash, salt) {
+  const derived = import_node_crypto2.default.scryptSync(password, salt, 64).toString("hex");
+  const a = Buffer.from(derived, "hex");
+  const b = Buffer.from(hash, "hex");
+  if (a.length !== b.length) return false;
+  return import_node_crypto2.default.timingSafeEqual(a, b);
+}
 function sanitizeUser(u) {
   return {
     id: u.id,
@@ -2933,17 +2983,484 @@ function updateUserAccount(userId, updates) {
   return sanitizeUser(u);
 }
 function getWorkspace(userId) {
+  let dirty = false;
   if (!store.workspaces[userId]) {
     store.workspaces[userId] = createDefaultWorkspace();
-    saveStore();
-  } else if (!store.workspaces[userId].chartAppearance) {
-    store.workspaces[userId].chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+    dirty = true;
+  } else {
+    const ws = store.workspaces[userId];
+    if (!ws.chartAppearance) {
+      ws.chartAppearance = { ...DEFAULT_CHART_APPEARANCE };
+      dirty = true;
+    }
+    if (!ws.mt5Config) {
+      ws.mt5Config = createDefaultMt5Config();
+      dirty = true;
+    }
+    if (!ws.mt5Telemetry) {
+      ws.mt5Telemetry = createDefaultMt5Telemetry();
+      dirty = true;
+    }
+    if (!Array.isArray(ws.mt5Orders)) {
+      ws.mt5Orders = [];
+      dirty = true;
+    }
+  }
+  if (dirty) {
     saveStore();
   }
   return store.workspaces[userId];
 }
+function findWorkspaceByMt5Credentials(mt5Login, mt5Key) {
+  const cleanLogin = mt5Login.trim();
+  const cleanKey = mt5Key.trim();
+  if (!cleanLogin || !cleanKey) return null;
+  const entries = Object.entries(store.workspaces).sort(
+    ([, a], [, b]) => String(b.mt5Config?.updatedAt || "").localeCompare(String(a.mt5Config?.updatedAt || ""))
+  );
+  for (const [uid, ws] of entries) {
+    const cfg = ws.mt5Config;
+    if (!cfg || !cfg.enabled || !cfg.secretHash || !cfg.secretSalt) continue;
+    if (cfg.mt5Login !== cleanLogin) continue;
+    if (verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt)) {
+      return { uid, workspace: ws };
+    }
+  }
+  return null;
+}
+
+// server/mt5.ts
+var MT5_LOGIN_RE = /^[0-9A-Za-z_-]{3,32}$/;
+function isValidMt5Login(login) {
+  return MT5_LOGIN_RE.test(login.trim());
+}
+function maskMt5KeyHint(rawKey) {
+  const trimmed = rawKey.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 4) return "\u2022\u2022\u2022\u2022";
+  return `\u2022\u2022\u2022\u2022${trimmed.slice(-4)}`;
+}
+function resolveBrokerSymbol(baseSymbol, suffix = "") {
+  const clean = baseSymbol.trim().replace(/\.JK$/i, "");
+  const cleanSuffix = suffix.trim().slice(0, 16);
+  if (!cleanSuffix) return clean;
+  if (clean.endsWith(cleanSuffix)) return clean;
+  return `${clean}${cleanSuffix}`;
+}
+function generateMql5BridgeEa(options) {
+  const baseUrl = options.originUrl.replace(/\/+$/, "");
+  const login = (options.mt5Login || "").replace(/"/g, "").trim();
+  const suffix = (options.symbolSuffix || "").replace(/"/g, "").trim();
+  const magic = Number.isFinite(options.magicNumber) ? Math.trunc(Number(options.magicNumber)) : 202605;
+  const slippage = Number.isFinite(options.slippagePoints) ? Math.max(1, Math.trunc(Number(options.slippagePoints))) : 30;
+  return `//+------------------------------------------------------------------+
+//|                                          SBT_MT5_AutoBridge.mq5  |
+//|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
+//+------------------------------------------------------------------+
+#property strict
+#property version   "1.01"
+
+input string InpBridgeBaseUrl = "${baseUrl}";
+input string InpMt5Login      = "${login}";
+input string InpMt5Key        = ""; // Masukkan Kata Kunci MT5 yang sama dengan di Web
+input string InpSymbolSuffix  = "${suffix}";
+input long   InpMagicNumber   = ${magic};
+input int    InpSlippagePts   = ${slippage};
+input int    InpPollSec       = 1;
+
+datetime g_lastHeartbeat = 0;
+
+string EscapeJson(string s)
+{
+   StringReplace(s, "\\\\", "\\\\\\\\");
+   StringReplace(s, "\\"", "\\\\\\"");
+   return s;
+}
+
+string ExtractJsonString(const string &json, const string key)
+{
+   string needle = "\\"" + key + "\\":";
+   int pos = StringFind(json, needle);
+   if(pos < 0) return "";
+   int i = pos + StringLen(needle);
+   int len = StringLen(json);
+   while(i < len && (StringGetCharacter(json, i) == ' ' || StringGetCharacter(json, i) == '\\t')) i++;
+   if(i >= len) return "";
+   if(StringGetCharacter(json, i) != '"')
+   {
+      int endPos = i;
+      while(endPos < len)
+      {
+         ushort ch = StringGetCharacter(json, endPos);
+         if(ch == ',' || ch == '}' || ch == ' ') break;
+         endPos++;
+      }
+      return StringSubstr(json, i, endPos - i);
+   }
+   i++;
+   int endPos = i;
+   while(endPos < len)
+   {
+      ushort ch = StringGetCharacter(json, endPos);
+      if(ch == '"' && (endPos == i || StringGetCharacter(json, endPos - 1) != '\\\\')) break;
+      endPos++;
+   }
+   return StringSubstr(json, i, endPos - i);
+}
+
+double ExtractJsonDouble(const string &json, const string key)
+{
+   string val = ExtractJsonString(json, key);
+   if(val == "" || val == "null") return 0.0;
+   return StringToDouble(val);
+}
+
+bool ExtractJsonBool(const string &json, const string key)
+{
+   string val = ExtractJsonString(json, key);
+   return (val == "true" || val == "1");
+}
+
+string ResolveBrokerSymbol(string baseSym)
+{
+   if(SymbolSelect(baseSym, true)) return baseSym;
+   if(InpSymbolSuffix != "")
+   {
+      string withSuffix = baseSym + InpSymbolSuffix;
+      if(SymbolSelect(withSuffix, true)) return withSuffix;
+   }
+   int total = SymbolsTotal(false);
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, baseSym) == 0 && SymbolSelect(cand, true))
+         return cand;
+   }
+   return baseSym;
+}
+
+ENUM_ORDER_TYPE_FILLING ResolveFillingMode(string sym)
+{
+   long filling = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
+   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
+   if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+}
+
+bool IsTradeRetcodeSuccess(uint retcode)
+{
+   return (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL);
+}
+
+ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
+{
+   string expectedComment = "SBT:" + positionId;
+   int total = PositionsTotal();
+   for(int i = total - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      string cmt = PositionGetString(POSITION_COMMENT);
+      long magic = PositionGetInteger(POSITION_MAGIC);
+      if(cmt == expectedComment || (magic == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == brokerSymbol))
+         return ticket;
+   }
+   return 0;
+}
+
+bool PostJson(const string path, const string payload, string &responseText)
+{
+   string url = InpBridgeBaseUrl + path;
+   string headers =
+      "Content-Type: application/json\\r\\n" +
+      "X-MT5-Login: " + InpMt5Login + "\\r\\n" +
+      "X-MT5-Key: " + InpMt5Key + "\\r\\n";
+
+   char post[];
+   char result[];
+   string resHeaders = "";
+   int bytes = StringToCharArray(payload, post, 0, WHOLE_ARRAY, CP_UTF8);
+   if(bytes > 0) ArrayResize(post, bytes - 1);
+
+   ResetLastError();
+   int status = WebRequest("POST", url, headers, 5000, post, result, resHeaders);
+   if(status < 200 || status >= 300)
+   {
+      int err = GetLastError();
+      PrintFormat("[SBT Bridge] HTTP %d on %s (MT5 err=%d)", status, path, err);
+      return false;
+   }
+   responseText = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   return true;
+}
+
+void SendHeartbeat()
+{
+   string payload = StringFormat(
+      "{\\"brokerServer\\":\\"%s\\",\\"accountName\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"marginFree\\":%.2f,\\"openPositionsCount\\":%d,\\"terminalVersion\\":\\"%d\\"}",
+      EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
+      EscapeJson(AccountInfoString(ACCOUNT_NAME)),
+      EscapeJson(AccountInfoString(ACCOUNT_CURRENCY)),
+      AccountInfoDouble(ACCOUNT_BALANCE),
+      AccountInfoDouble(ACCOUNT_EQUITY),
+      AccountInfoDouble(ACCOUNT_MARGIN_FREE),
+      PositionsTotal(),
+      TerminalInfoInteger(TERMINAL_BUILD)
+   );
+   string resp = "";
+   PostJson("/api/mt5/bridge/heartbeat", payload, resp);
+}
+
+void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string msg)
+{
+   string payload = StringFormat(
+      "{\\"orderId\\":\\"%s\\",\\"executed\\":%s,\\"mt5Ticket\\":%I64u,\\"executedPrice\\":%.6f,\\"brokerMessage\\":\\"%s\\"}",
+      EscapeJson(orderId),
+      ok ? "true" : "false",
+      ticket,
+      execPrice,
+      EscapeJson(msg)
+   );
+   string resp = "";
+   PostJson("/api/mt5/bridge/ack", payload, resp);
+}
+
+void ProcessPollResponse(const string &resp)
+{
+   if(!ExtractJsonBool(resp, "hasOrder")) return;
+
+   string orderId    = ExtractJsonString(resp, "id");
+   string positionId = ExtractJsonString(resp, "positionId");
+   string action     = ExtractJsonString(resp, "action");
+   string rawSym     = ExtractJsonString(resp, "symbol");
+   string side       = ExtractJsonString(resp, "side");
+   double lots       = ExtractJsonDouble(resp, "lotSize");
+   double sl         = ExtractJsonDouble(resp, "stopLoss");
+   double tp         = ExtractJsonDouble(resp, "takeProfit");
+
+   if(orderId == "" || rawSym == "") return;
+
+   string sym = ResolveBrokerSymbol(rawSym);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   if(digits <= 0) digits = 2;
+
+   double normSl = sl > 0 ? NormalizeDouble(sl, digits) : 0.0;
+   double normTp = tp > 0 ? NormalizeDouble(tp, digits) : 0.0;
+
+   if(action == "OPEN")
+   {
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+
+      bool isBuy = (side == "LONG");
+      req.action       = TRADE_ACTION_DEAL;
+      req.symbol       = sym;
+      req.volume       = lots;
+      req.type         = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      req.price        = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+      req.sl           = normSl;
+      req.tp           = normTp;
+      req.deviation    = (ulong)InpSlippagePts;
+      req.magic        = (ulong)InpMagicNumber;
+      req.comment      = "SBT:" + positionId;
+      req.type_filling = ResolveFillingMode(sym);
+
+      bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      ulong dealTicket = res.order > 0 ? res.order : res.deal;
+      double execPrice = res.price;
+      string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
+      AckOrder(orderId, sent, dealTicket, execPrice, msg);
+      return;
+   }
+
+   if(action == "MODIFY_SLTP")
+   {
+      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      if(posTicket == 0 || !PositionSelectByTicket(posTicket))
+      {
+         AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for modify");
+         return;
+      }
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+
+      req.action   = TRADE_ACTION_SLTP;
+      req.position = posTicket;
+      req.symbol   = PositionGetString(POSITION_SYMBOL);
+      req.sl       = normSl;
+      req.tp       = normTp;
+      req.magic    = (ulong)InpMagicNumber;
+
+      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      string msg = ok ? "SL/TP modified in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
+      AckOrder(orderId, ok, posTicket, 0.0, msg);
+      return;
+   }
+
+   if(action == "CLOSE")
+   {
+      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      if(posTicket == 0 || !PositionSelectByTicket(posTicket))
+      {
+         AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for close");
+         return;
+      }
+      string posSym  = PositionGetString(POSITION_SYMBOL);
+      double posVol  = PositionGetDouble(POSITION_VOLUME);
+      long   posType = PositionGetInteger(POSITION_TYPE);
+
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+
+      req.action       = TRADE_ACTION_DEAL;
+      req.position     = posTicket;
+      req.symbol       = posSym;
+      req.volume       = posVol;
+      req.type         = (posType == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+      req.price        = SymbolInfoDouble(posSym, (req.type == ORDER_TYPE_BUY) ? SYMBOL_ASK : SYMBOL_BID);
+      req.deviation    = (ulong)InpSlippagePts;
+      req.magic        = (ulong)InpMagicNumber;
+      req.type_filling = ResolveFillingMode(posSym);
+
+      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      double closePx = res.price;
+      string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
+      AckOrder(orderId, ok, posTicket, closePx, msg);
+   }
+}
+
+int OnInit()
+{
+   if(InpMt5Login == "" || InpMt5Key == "")
+   {
+      Alert("SBT_MT5_AutoBridge: Isi InpMt5Login & InpMt5Key di pengaturan EA!");
+      return(INIT_PARAMETERS_INCORRECT);
+   }
+   string currentLogin = IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
+   if(currentLogin != InpMt5Login)
+   {
+      Alert("SBT_MT5_AutoBridge: Account login aktif (" + currentLogin + ") tidak cocok dengan InpMt5Login (" + InpMt5Login + ").");
+      return(INIT_PARAMETERS_INCORRECT);
+   }
+   EventSetTimer(MathMax(1, InpPollSec));
+   SendHeartbeat();
+   Print("[SBT Bridge] Active & polling ", InpBridgeBaseUrl);
+   return(INIT_SUCCEEDED);
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+}
+
+void OnTimer()
+{
+   if(TimeCurrent() - g_lastHeartbeat >= 10)
+   {
+      g_lastHeartbeat = TimeCurrent();
+      SendHeartbeat();
+   }
+   string pollResp = "";
+   if(PostJson("/api/mt5/bridge/poll", "{}", pollResp))
+   {
+      ProcessPollResponse(pollResp);
+   }
+}
+`;
+}
+async function executeMetaApiTradeIfConfigured(params) {
+  const token = process.env.METAAPI_TOKEN?.trim();
+  const accountId = params.metaApiAccountId?.trim();
+  if (!token || !accountId) {
+    return {
+      attempted: false,
+      executed: false,
+      brokerMessage: "Waiting for MT5 Bridge EA poll"
+    };
+  }
+  const clientBase = (process.env.METAAPI_CLIENT_URL || "https://mt-client-api-v1.agiliumtrade.agiliumtrade.ai").replace(
+    /\/+$/,
+    ""
+  );
+  const symbol = resolveBrokerSymbol(params.order.symbol, params.symbolSuffix);
+  const url = `${clientBase}/users/current/accounts/${encodeURIComponent(accountId)}/trade`;
+  let tradePayload;
+  if (params.order.action === "OPEN") {
+    tradePayload = {
+      actionType: params.order.side === "LONG" ? "ORDER_TYPE_BUY" : "ORDER_TYPE_SELL",
+      symbol,
+      volume: params.order.lotSize,
+      stopLoss: params.order.stopLoss > 0 ? params.order.stopLoss : void 0,
+      takeProfit: params.order.takeProfit > 0 ? params.order.takeProfit : void 0,
+      comment: `SBT:${params.order.positionId}`.slice(0, 31)
+    };
+  } else if (params.order.action === "MODIFY_SLTP") {
+    tradePayload = {
+      actionType: "POSITION_MODIFY",
+      positionId: String(params.order.mt5Ticket || params.order.positionId),
+      stopLoss: params.order.stopLoss > 0 ? params.order.stopLoss : void 0,
+      takeProfit: params.order.takeProfit > 0 ? params.order.takeProfit : void 0
+    };
+  } else {
+    tradePayload = {
+      actionType: params.order.mt5Ticket ? "POSITION_CLOSE_ID" : "POSITION_CLOSE_SYMBOL",
+      ...params.order.mt5Ticket ? { positionId: String(params.order.mt5Ticket) } : { symbol }
+    };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8e3);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "auth-token": token,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(tradePayload),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        attempted: true,
+        executed: false,
+        brokerMessage: data?.message || `MetaApi HTTP ${res.status}`
+      };
+    }
+    const ticketNum = Number(data?.positionId || data?.orderId);
+    return {
+      attempted: true,
+      executed: true,
+      mt5Ticket: Number.isFinite(ticketNum) && ticketNum > 0 ? ticketNum : void 0,
+      brokerMessage: data?.stringCode || data?.message || "Executed via MetaApi Cloud"
+    };
+  } catch (err) {
+    return {
+      attempted: true,
+      executed: false,
+      brokerMessage: err instanceof Error ? err.message : "MetaApi network error"
+    };
+  }
+}
 
 // server/app.ts
+function computeLiveMt5Telemetry(ws) {
+  const base = ws.mt5Telemetry || createDefaultMt5Telemetry();
+  const lastMs = base.lastHeartbeatAt ? Date.parse(base.lastHeartbeatAt) : 0;
+  const isFresh = Boolean(base.connected && lastMs > 0 && Date.now() - lastMs <= 45e3);
+  return {
+    ...base,
+    connected: isFresh,
+    metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
+  };
+}
 var firebaseApiKey = "";
 try {
   const cfgPath = import_node_path3.default.resolve(process.cwd(), "firebase-applet-config.json");
@@ -3211,17 +3728,25 @@ function createApiApp() {
         });
         return;
       }
-      const { threadId, message, imageBase64, imageMimeType, useSearch } = req.body || {};
+      const { threadId, message, history: clientHistory, threadTitle, imageBase64, imageMimeType, useSearch } = req.body || {};
       if (!message || !String(message).trim()) {
         res.status(400).json({ error: "Message text is required." });
         return;
       }
       let thread = ws.chatThreads.find((t) => t.id === threadId);
       if (!thread) {
+        const restoredMessages = Array.isArray(clientHistory) ? clientHistory.slice(-16).filter(
+          (m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
+        ).map((m, idx) => ({
+          id: typeof m.id === "string" ? m.id : `restored_${Date.now()}_${idx}`,
+          role: m.role,
+          content: String(m.content).slice(0, 6e3),
+          createdAt: typeof m.createdAt === "string" ? m.createdAt : (/* @__PURE__ */ new Date()).toISOString()
+        })) : [];
         thread = {
-          id: `thread_${Date.now()}`,
-          title: String(message).slice(0, 42),
-          messages: [],
+          id: typeof threadId === "string" && threadId.trim() ? threadId.trim().slice(0, 80) : `thread_${Date.now()}`,
+          title: typeof threadTitle === "string" && threadTitle.trim() ? threadTitle.trim().slice(0, 64) : String(message).slice(0, 42),
+          messages: restoredMessages,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString()
         };
         ws.chatThreads.unshift(thread);
@@ -3410,6 +3935,339 @@ function createApiApp() {
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save alerts" });
     }
+  });
+  app.get("/api/mt5/config", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+        orders: ws.mt5Orders.slice(0, 100)
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load MT5 config" });
+    }
+  });
+  app.put("/api/mt5/config", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const body = req.body || {};
+      const mt5Login = String(body.mt5Login ?? "").trim();
+      const rawKey = typeof body.mt5Key === "string" ? body.mt5Key.trim() : "";
+      const enabled = body.enabled !== void 0 ? Boolean(body.enabled) : true;
+      const symbolSuffix = String(body.symbolSuffix ?? ws.mt5Config.symbolSuffix ?? "").trim().slice(0, 16);
+      const magicNumberRaw = Number(body.magicNumber ?? ws.mt5Config.magicNumber ?? 202605);
+      const magicNumber = Number.isFinite(magicNumberRaw) && magicNumberRaw >= 0 ? Math.trunc(magicNumberRaw) : 202605;
+      const slippageRaw = Number(body.slippagePoints ?? ws.mt5Config.slippagePoints ?? 30);
+      const slippagePoints = Number.isFinite(slippageRaw) && slippageRaw >= 1 && slippageRaw <= 5e3 ? Math.trunc(slippageRaw) : 30;
+      const executionMode = body.executionMode === "METAAPI_CLOUD" ? "METAAPI_CLOUD" : "BRIDGE_EA";
+      const metaApiAccountId = typeof body.metaApiAccountId === "string" ? body.metaApiAccountId.trim().slice(0, 80) : ws.mt5Config.metaApiAccountId || "";
+      if (!isValidMt5Login(mt5Login)) {
+        res.status(400).json({
+          error: "Kode Login MT5 tidak valid (gunakan 3-32 karakter angka/huruf tanpa spasi)."
+        });
+        return;
+      }
+      const hasExistingKey = Boolean(ws.mt5Config.secretHash && ws.mt5Config.secretSalt);
+      if (!rawKey && !hasExistingKey) {
+        res.status(400).json({ error: "Kata Kunci MT5 wajib diisi untuk menghubungkan akun MT5." });
+        return;
+      }
+      if (rawKey && rawKey.length < 4) {
+        res.status(400).json({ error: "Kata Kunci MT5 minimal 4 karakter." });
+        return;
+      }
+      let secretHash = ws.mt5Config.secretHash;
+      let secretSalt = ws.mt5Config.secretSalt;
+      let keyHint = ws.mt5Config.keyHint;
+      if (rawKey) {
+        const hashed = hashPassword(rawKey);
+        secretHash = hashed.hash;
+        secretSalt = hashed.salt;
+        keyHint = maskMt5KeyHint(rawKey);
+      }
+      ws.mt5Config = {
+        enabled,
+        mt5Login,
+        secretHash,
+        secretSalt,
+        keyHint,
+        symbolSuffix,
+        magicNumber,
+        slippagePoints,
+        executionMode,
+        metaApiAccountId,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      saveStore();
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        cloudVerifier: secretHash && secretSalt ? { keyHash: secretHash, keySalt: secretSalt, keyHint: keyHint || "" } : void 0,
+        telemetry: computeLiveMt5Telemetry(ws)
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save MT5 config" });
+    }
+  });
+  app.post("/api/mt5/restore", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      if (uid === "guest") {
+        res.status(401).json({ error: "Google sign-in required to restore MT5 config." });
+        return;
+      }
+      const ws = getWorkspace(uid);
+      const body = req.body || {};
+      const mt5Login = String(body.mt5Login ?? "").trim();
+      const keyHash = String(body.keyHash ?? "").trim();
+      const keySalt = String(body.keySalt ?? "").trim();
+      const keyHint = String(body.keyHint ?? "").trim().slice(0, 24);
+      const enabled = body.enabled !== void 0 ? Boolean(body.enabled) : true;
+      const symbolSuffix = String(body.symbolSuffix ?? "").trim().slice(0, 16);
+      const magicNumberRaw = Number(body.magicNumber ?? 202605);
+      const magicNumber = Number.isFinite(magicNumberRaw) && magicNumberRaw >= 0 ? Math.trunc(magicNumberRaw) : 202605;
+      const slippageRaw = Number(body.slippagePoints ?? 30);
+      const slippagePoints = Number.isFinite(slippageRaw) && slippageRaw >= 1 && slippageRaw <= 5e3 ? Math.trunc(slippageRaw) : 30;
+      const executionMode = body.executionMode === "METAAPI_CLOUD" ? "METAAPI_CLOUD" : "BRIDGE_EA";
+      const metaApiAccountId = typeof body.metaApiAccountId === "string" ? body.metaApiAccountId.trim().slice(0, 80) : "";
+      if (!isValidMt5Login(mt5Login) || !/^[a-f0-9]{64,160}$/i.test(keyHash) || !/^[a-f0-9]{16,80}$/i.test(keySalt)) {
+        res.status(400).json({ error: "Invalid cloud MT5 bridge verifier." });
+        return;
+      }
+      ws.mt5Config = {
+        enabled,
+        mt5Login,
+        secretHash: keyHash,
+        secretSalt: keySalt,
+        keyHint: keyHint || "\u2022\u2022\u2022\u2022",
+        symbolSuffix,
+        magicNumber,
+        slippagePoints,
+        executionMode,
+        metaApiAccountId,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      saveStore();
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+        orders: ws.mt5Orders.slice(0, 100)
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to restore MT5 config" });
+    }
+  });
+  app.delete("/api/mt5/config", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      ws.mt5Config = createDefaultMt5Config();
+      ws.mt5Telemetry = createDefaultMt5Telemetry();
+      saveStore();
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws)
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to clear MT5 config" });
+    }
+  });
+  app.get("/api/mt5/orders", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      res.json({
+        orders: ws.mt5Orders.slice(0, 100),
+        telemetry: computeLiveMt5Telemetry(ws)
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load MT5 orders" });
+    }
+  });
+  app.post("/api/mt5/orders", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const cfg = ws.mt5Config;
+      if (!cfg?.enabled || !cfg.mt5Login || !cfg.secretHash) {
+        res.status(400).json({
+          error: "MT5 Auto-Sync belum aktif. Isi Kode Login MT5 dan Kata Kunci MT5 di menu MT5 Auto-Sync."
+        });
+        return;
+      }
+      const body = req.body || {};
+      const validActions = ["OPEN", "MODIFY_SLTP", "CLOSE"];
+      const action = validActions.includes(body.action) ? body.action : "OPEN";
+      const positionId = String(body.positionId || `pos_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+      const symbol = String(body.symbol || "").trim().toUpperCase().slice(0, 32);
+      const side = body.side === "SHORT" ? "SHORT" : "LONG";
+      const lotSize = Number(body.lotSize);
+      const entryPrice = Number(body.entryPrice);
+      const stopLoss = Number(body.stopLoss ?? 0);
+      const takeProfit = Number(body.takeProfit ?? 0);
+      if (!symbol || !Number.isFinite(lotSize) || lotSize <= 0 || !Number.isFinite(entryPrice) || entryPrice < 0) {
+        res.status(400).json({ error: "Payload order MT5 tidak valid." });
+        return;
+      }
+      const prevTicket = ws.mt5Orders.find(
+        (o) => o.positionId === positionId && typeof o.mt5Ticket === "number" && o.mt5Ticket > 0
+      )?.mt5Ticket;
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const order = {
+        id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        positionId,
+        mt5Login: cfg.mt5Login,
+        action,
+        symbol,
+        side,
+        lotSize,
+        entryPrice,
+        stopLoss: Number.isFinite(stopLoss) && stopLoss >= 0 ? stopLoss : 0,
+        takeProfit: Number.isFinite(takeProfit) && takeProfit >= 0 ? takeProfit : 0,
+        status: "PENDING",
+        ...prevTicket ? { mt5Ticket: prevTicket } : {},
+        brokerMessage: cfg.executionMode === "METAAPI_CLOUD" ? "Submitting to MetaApi Cloud..." : "Menunggu polling MT5 Bridge EA...",
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      if (cfg.executionMode === "METAAPI_CLOUD") {
+        const metaRes = await executeMetaApiTradeIfConfigured({
+          metaApiAccountId: cfg.metaApiAccountId,
+          symbolSuffix: cfg.symbolSuffix,
+          order
+        });
+        if (metaRes.attempted) {
+          order.status = metaRes.executed ? "EXECUTED" : "FAILED";
+          if (metaRes.mt5Ticket) order.mt5Ticket = metaRes.mt5Ticket;
+          order.brokerMessage = metaRes.brokerMessage.slice(0, 300);
+          order.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        }
+      }
+      ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
+      saveStore();
+      res.status(201).json({ order });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to queue MT5 order" });
+    }
+  });
+  app.get("/api/mt5/ea-script", async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      const ws = getWorkspace(uid);
+      const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
+      const originUrl = process.env.APP_URL?.trim() || `${proto}://${host}`;
+      const code = generateMql5BridgeEa({
+        originUrl,
+        mt5Login: ws.mt5Config.mt5Login,
+        symbolSuffix: ws.mt5Config.symbolSuffix,
+        magicNumber: ws.mt5Config.magicNumber,
+        slippagePoints: ws.mt5Config.slippagePoints
+      });
+      res.json({ filename: "SBT_MT5_AutoBridge.mq5", originUrl, code });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to generate MT5 EA script" });
+    }
+  });
+  app.post("/api/mt5/bridge/heartbeat", (req, res) => {
+    const mt5Login = String(req.headers["x-mt5-login"] || "");
+    const mt5Key = String(req.headers["x-mt5-key"] || "");
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: "Invalid MT5 login or sync key." });
+      return;
+    }
+    const b = req.body || {};
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    match.workspace.mt5Telemetry = {
+      ...match.workspace.mt5Telemetry,
+      connected: true,
+      lastHeartbeatAt: nowIso,
+      brokerServer: typeof b.brokerServer === "string" ? b.brokerServer.slice(0, 80) : match.workspace.mt5Telemetry?.brokerServer,
+      accountName: typeof b.accountName === "string" ? b.accountName.slice(0, 80) : match.workspace.mt5Telemetry?.accountName,
+      currency: typeof b.currency === "string" ? b.currency.slice(0, 12) : match.workspace.mt5Telemetry?.currency,
+      balance: Number.isFinite(Number(b.balance)) ? Number(b.balance) : match.workspace.mt5Telemetry?.balance,
+      equity: Number.isFinite(Number(b.equity)) ? Number(b.equity) : match.workspace.mt5Telemetry?.equity,
+      marginFree: Number.isFinite(Number(b.marginFree)) ? Number(b.marginFree) : match.workspace.mt5Telemetry?.marginFree,
+      openPositionsCount: Number.isFinite(Number(b.openPositionsCount)) ? Math.trunc(Number(b.openPositionsCount)) : match.workspace.mt5Telemetry?.openPositionsCount,
+      terminalVersion: b.terminalVersion !== void 0 ? String(b.terminalVersion).slice(0, 32) : match.workspace.mt5Telemetry?.terminalVersion,
+      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
+    };
+    saveStore();
+    res.json({ ok: true, serverTime: nowIso });
+  });
+  app.post("/api/mt5/bridge/poll", (req, res) => {
+    const mt5Login = String(req.headers["x-mt5-login"] || "");
+    const mt5Key = String(req.headers["x-mt5-key"] || "");
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: "Invalid MT5 login or sync key." });
+      return;
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    match.workspace.mt5Telemetry = {
+      ...match.workspace.mt5Telemetry,
+      connected: true,
+      lastHeartbeatAt: nowIso,
+      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
+    };
+    const pendingIndex = [...match.workspace.mt5Orders].reverse().findIndex((o) => o.status === "PENDING");
+    if (pendingIndex === -1) {
+      saveStore();
+      res.json({ hasOrder: false });
+      return;
+    }
+    const realIndex = match.workspace.mt5Orders.length - 1 - pendingIndex;
+    const order = match.workspace.mt5Orders[realIndex];
+    order.status = "SENT";
+    order.updatedAt = nowIso;
+    order.brokerMessage = "Dikirim ke terminal MT5...";
+    saveStore();
+    res.json({
+      hasOrder: true,
+      id: order.id,
+      positionId: order.positionId,
+      action: order.action,
+      symbol: resolveBrokerSymbol(order.symbol, match.workspace.mt5Config.symbolSuffix),
+      side: order.side,
+      lotSize: order.lotSize,
+      entryPrice: order.entryPrice,
+      stopLoss: order.stopLoss,
+      takeProfit: order.takeProfit,
+      mt5Ticket: order.mt5Ticket || 0
+    });
+  });
+  app.post("/api/mt5/bridge/ack", (req, res) => {
+    const mt5Login = String(req.headers["x-mt5-login"] || "");
+    const mt5Key = String(req.headers["x-mt5-key"] || "");
+    const match = findWorkspaceByMt5Credentials(mt5Login, mt5Key);
+    if (!match) {
+      res.status(401).json({ error: "Invalid MT5 login or sync key." });
+      return;
+    }
+    const b = req.body || {};
+    const orderId = String(b.orderId || "").trim();
+    const order = match.workspace.mt5Orders.find((o) => o.id === orderId);
+    if (!order) {
+      res.status(404).json({ error: "MT5 order command not found." });
+      return;
+    }
+    const executed = Boolean(b.executed);
+    const ticketRaw = Number(b.mt5Ticket);
+    const execPriceRaw = Number(b.executedPrice);
+    order.status = executed ? "EXECUTED" : "FAILED";
+    if (Number.isFinite(ticketRaw) && ticketRaw > 0) order.mt5Ticket = Math.trunc(ticketRaw);
+    if (Number.isFinite(execPriceRaw) && execPriceRaw > 0) order.executedPrice = execPriceRaw;
+    if (typeof b.brokerMessage === "string" && b.brokerMessage.trim()) {
+      order.brokerMessage = b.brokerMessage.trim().slice(0, 300);
+    } else {
+      order.brokerMessage = executed ? "Tereksekusi di MT5" : "Eksekusi MT5 gagal";
+    }
+    order.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    saveStore();
+    res.json({ ok: true, order });
   });
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API route not found" });

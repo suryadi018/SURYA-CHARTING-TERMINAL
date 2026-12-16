@@ -694,10 +694,69 @@ export function createApiApp(): express.Express {
 
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
+        cloudVerifier:
+          secretHash && secretSalt
+            ? { keyHash: secretHash, keySalt: secretSalt, keyHint: keyHint || '' }
+            : undefined,
         telemetry: computeLiveMt5Telemetry(ws),
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save MT5 config' });
+    }
+  });
+
+  app.post('/api/mt5/restore', async (req, res) => {
+    try {
+      const uid = await resolveRequestUserId(req);
+      if (uid === 'guest') {
+        res.status(401).json({ error: 'Google sign-in required to restore MT5 config.' });
+        return;
+      }
+      const ws = getWorkspace(uid);
+      const body = req.body || {};
+
+      const mt5Login = String(body.mt5Login ?? '').trim();
+      const keyHash = String(body.keyHash ?? '').trim();
+      const keySalt = String(body.keySalt ?? '').trim();
+      const keyHint = String(body.keyHint ?? '').trim().slice(0, 24);
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+      const symbolSuffix = String(body.symbolSuffix ?? '').trim().slice(0, 16);
+      const magicNumberRaw = Number(body.magicNumber ?? 202605);
+      const magicNumber = Number.isFinite(magicNumberRaw) && magicNumberRaw >= 0 ? Math.trunc(magicNumberRaw) : 202605;
+      const slippageRaw = Number(body.slippagePoints ?? 30);
+      const slippagePoints =
+        Number.isFinite(slippageRaw) && slippageRaw >= 1 && slippageRaw <= 5000 ? Math.trunc(slippageRaw) : 30;
+      const executionMode = body.executionMode === 'METAAPI_CLOUD' ? 'METAAPI_CLOUD' : 'BRIDGE_EA';
+      const metaApiAccountId =
+        typeof body.metaApiAccountId === 'string' ? body.metaApiAccountId.trim().slice(0, 80) : '';
+
+      if (!isValidMt5Login(mt5Login) || !/^[a-f0-9]{64,160}$/i.test(keyHash) || !/^[a-f0-9]{16,80}$/i.test(keySalt)) {
+        res.status(400).json({ error: 'Invalid cloud MT5 bridge verifier.' });
+        return;
+      }
+
+      ws.mt5Config = {
+        enabled,
+        mt5Login,
+        secretHash: keyHash,
+        secretSalt: keySalt,
+        keyHint: keyHint || '••••',
+        symbolSuffix,
+        magicNumber,
+        slippagePoints,
+        executionMode,
+        metaApiAccountId,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStore();
+
+      res.json({
+        config: sanitizeMt5Config(ws.mt5Config),
+        telemetry: computeLiveMt5Telemetry(ws),
+        orders: ws.mt5Orders.slice(0, 100),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to restore MT5 config' });
     }
   });
 

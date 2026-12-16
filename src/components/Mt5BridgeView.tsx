@@ -460,7 +460,7 @@ export function Mt5BridgeView() {
           <div className="flex items-start gap-2 text-[11px] text-slate-400 bg-[#090E18] border border-slate-800/70 rounded p-2.5">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <span>
-              Keamanan: Kata Kunci MT5 langsung di-hash di server menggunakan <span className="font-mono text-slate-300">scrypt</span>, tidak pernah dikirim balik ke browser atau disimpan ke cloud database.
+              Keamanan &amp; Persistensi: Kata Kunci MT5 di-hash satu arah (<span className="font-mono text-slate-300">scrypt</span>, tidak pernah disimpan polos) dan verifier terenkripsi disinkronkan ke akun Google Anda agar Auto-Sync tetap aktif otomatis saat keluar/masuk web kembali (selama EA di MT5 Windows berjalan).
             </span>
           </div>
         </form>

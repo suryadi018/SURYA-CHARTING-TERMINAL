@@ -208,7 +208,10 @@ export function deserializeActivityFromCloud(docData: Record<string, unknown>): 
   };
 }
 
-export function sanitizeMt5BridgeForCloud(cfg: Partial<Mt5BridgeConfig>): Record<string, unknown> {
+export function sanitizeMt5BridgeForCloud(
+  cfg: Partial<Mt5BridgeConfig> & { keyHash?: string; keySalt?: string },
+  verifier?: { keyHash?: string; keySalt?: string; keyHint?: string }
+): Record<string, unknown> {
   const out: Record<string, unknown> = {
     enabled: Boolean(cfg.enabled),
     mt5Login: String(cfg.mt5Login || '').slice(0, 32),
@@ -219,6 +222,16 @@ export function sanitizeMt5BridgeForCloud(cfg: Partial<Mt5BridgeConfig>): Record
   };
   if (typeof cfg.metaApiAccountId === 'string' && cfg.metaApiAccountId.trim()) {
     out.metaApiAccountId = cfg.metaApiAccountId.trim().slice(0, 80);
+  }
+  const keyHash = verifier?.keyHash || (typeof cfg.keyHash === 'string' ? cfg.keyHash : '');
+  const keySalt = verifier?.keySalt || (typeof cfg.keySalt === 'string' ? cfg.keySalt : '');
+  const keyHint = verifier?.keyHint || (keyHash && typeof cfg.keyHint === 'string' ? cfg.keyHint : '');
+  if (keyHash && keySalt) {
+    out.keyHash = String(keyHash).slice(0, 160);
+    out.keySalt = String(keySalt).slice(0, 80);
+    if (keyHint) {
+      out.keyHint = String(keyHint).slice(0, 24);
+    }
   }
   return out;
 }

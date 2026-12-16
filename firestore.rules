@@ -51,7 +51,8 @@ service cloud.firestore {
     function isValidMt5BridgeMeta(mt5) {
       let allowedKeys = [
         'enabled', 'mt5Login', 'symbolSuffix', 'magicNumber',
-        'slippagePoints', 'executionMode', 'metaApiAccountId'
+        'slippagePoints', 'executionMode', 'metaApiAccountId',
+        'keyHash', 'keySalt', 'keyHint'
       ];
       return mt5 is map
         && mt5.keys().hasOnly(allowedKeys)
@@ -61,7 +62,10 @@ service cloud.firestore {
         && isValidOptionalNumber(mt5, 'magicNumber')
         && isValidOptionalNumber(mt5, 'slippagePoints')
         && (!('executionMode' in mt5) || mt5.executionMode in ['BRIDGE_EA', 'METAAPI_CLOUD'])
-        && isValidOptionalString(mt5, 'metaApiAccountId', 80);
+        && isValidOptionalString(mt5, 'metaApiAccountId', 80)
+        && isValidOptionalString(mt5, 'keyHash', 160)
+        && isValidOptionalString(mt5, 'keySalt', 80)
+        && isValidOptionalString(mt5, 'keyHint', 24);
     }
 
     // 3. Entity Validation Blueprints
