@@ -39,7 +39,7 @@ export function generateMql5BridgeEa(options: {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.03"
+#property version   "1.04"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -106,29 +106,133 @@ bool ExtractJsonBool(const string &json, const string key)
    return (val == "true" || val == "1");
 }
 
-string ResolveBrokerSymbol(string baseSym)
+bool TrySelectBrokerCandidate(string token)
 {
-   if(SymbolSelect(baseSym, true)) return baseSym;
-   if(InpSymbolSuffix != "")
-   {
-      string withSuffix = baseSym + InpSymbolSuffix;
-      if(SymbolSelect(withSuffix, true)) return withSuffix;
-   }
+   if(token == "") return false;
+   if(SymbolSelect(token, true)) return true;
+   if(InpSymbolSuffix != "" && SymbolSelect(token + InpSymbolSuffix, true)) return true;
    int total = SymbolsTotal(false);
    for(int i = 0; i < total; i++)
    {
       string cand = SymbolName(i, false);
-      if(StringFind(cand, baseSym) == 0 && SymbolSelect(cand, true))
+      if(StringFind(cand, token) == 0 && SymbolSelect(cand, true))
+         return true;
+   }
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) >= 0 && SymbolSelect(cand, true))
+         return true;
+   }
+   return false;
+}
+
+string FindMatchingSymbolName(string token)
+{
+   if(SymbolSelect(token, true)) return token;
+   if(InpSymbolSuffix != "" && SymbolSelect(token + InpSymbolSuffix, true)) return token + InpSymbolSuffix;
+   int total = SymbolsTotal(false);
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) == 0 && SymbolSelect(cand, true))
          return cand;
    }
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) >= 0 && SymbolSelect(cand, true))
+         return cand;
+   }
+   return "";
+}
+
+string ResolveBrokerSymbol(string baseSym)
+{
+   string found = FindMatchingSymbolName(baseSym);
+   if(found != "") return found;
+
+   if(baseSym == "XAUUSD")
+   {
+      found = FindMatchingSymbolName("GOLD");
+      if(found != "") return found;
+   }
+   else if(baseSym == "SPX500")
+   {
+      string aliases[3] = {"US500", "SP500", "USA500"};
+      for(int k = 0; k < 3; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
+   else if(baseSym == "NAS100")
+   {
+      string aliases[3] = {"USTEC", "US100", "NDX"};
+      for(int k = 0; k < 3; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
+   else if(baseSym == "WTI")
+   {
+      string aliases[2] = {"USOIL", "XTIUSD"};
+      for(int k = 0; k < 2; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
    return baseSym;
+}
+
+double GetLiveOrderPrice(string sym, bool isBuy)
+{
+   MqlTick tick;
+   ZeroMemory(tick);
+   if(SymbolInfoTick(sym, tick))
+   {
+      double px = isBuy ? tick.ask : tick.bid;
+      if(px > 0) return px;
+   }
+   double fallback = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+   if(fallback > 0) return fallback;
+   Sleep(80);
+   if(SymbolInfoTick(sym, tick))
+   {
+      double px2 = isBuy ? tick.ask : tick.bid;
+      if(px2 > 0) return px2;
+   }
+   return SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+}
+
+double NormalizeBrokerVolume(string sym, double reqVol)
+{
+   double minVol  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double maxVol  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
+   double stepVol = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(minVol <= 0) minVol = 0.01;
+   if(maxVol <= 0) maxVol = 100.0;
+   if(stepVol <= 0) stepVol = 0.01;
+
+   double v = MathMax(minVol, MathMin(maxVol, reqVol));
+   v = MathFloor((v + stepVol * 0.5) / stepVol) * stepVol;
+   v = MathMax(minVol, MathMin(maxVol, v));
+
+   int volDigits = 2;
+   if(stepVol >= 1.0) volDigits = 0;
+   else if(stepVol >= 0.1) volDigits = 1;
+   else if(stepVol >= 0.01) volDigits = 2;
+   else volDigits = 3;
+   return NormalizeDouble(v, volDigits);
 }
 
 ENUM_ORDER_TYPE_FILLING ResolveFillingMode(string sym)
 {
    long filling = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
-   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
    if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC) return ORDER_FILLING_IOC;
+   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
    return ORDER_FILLING_RETURN;
 }
 
@@ -137,9 +241,34 @@ bool IsTradeRetcodeSuccess(uint retcode)
    return (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL);
 }
 
+bool SendOrderWithFillingRetry(MqlTradeRequest &req, MqlTradeResult &res)
+{
+   ENUM_ORDER_TYPE_FILLING primary = ResolveFillingMode(req.symbol);
+   req.type_filling = primary;
+   ZeroMemory(res);
+   if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+      return true;
+
+   if(res.retcode == 10030 || res.retcode == TRADE_RETCODE_INVALID_FILL)
+   {
+      ENUM_ORDER_TYPE_FILLING fallbacks[3] = { ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN };
+      for(int i = 0; i < 3; i++)
+      {
+         if(fallbacks[i] == primary) continue;
+         req.type_filling = fallbacks[i];
+         ZeroMemory(res);
+         if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+            return true;
+         if(res.retcode != 10030 && res.retcode != TRADE_RETCODE_INVALID_FILL)
+            break;
+      }
+   }
+   return false;
+}
+
 ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
 {
-   string expectedComment = "SBT:" + positionId;
+   string expectedComment = StringSubstr("SBT:" + positionId, 0, 31);
    int total = PositionsTotal();
    // First pass: exact SBT positionId tag match
    for(int i = total - 1; i >= 0; i--)
@@ -176,7 +305,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 2500, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 3000, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();
@@ -272,7 +401,11 @@ void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string ms
       EscapeJson(msg)
    );
    string resp = "";
-   PostJson("/api/mt5/bridge/ack", payload, resp);
+   for(int attempt = 0; attempt < 2; attempt++)
+   {
+      if(PostJson("/api/mt5/bridge/ack", payload, resp)) return;
+      Sleep(120);
+   }
 }
 
 void ExecuteSingleOrderJson(const string &orderJson)
@@ -283,13 +416,31 @@ void ExecuteSingleOrderJson(const string &orderJson)
    string rawSym     = ExtractJsonString(orderJson, "symbol");
    string side       = ExtractJsonString(orderJson, "side");
    double lots       = ExtractJsonDouble(orderJson, "lotSize");
+   double webEntry   = ExtractJsonDouble(orderJson, "entryPrice");
    double sl         = ExtractJsonDouble(orderJson, "stopLoss");
    double tp         = ExtractJsonDouble(orderJson, "takeProfit");
    ulong  reqTicket  = (ulong)StringToInteger(ExtractJsonString(orderJson, "mt5Ticket"));
 
    if(orderId == "" || rawSym == "") return;
 
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      string errMsg = "Algo Trading NONAKTIF di MT5! Aktifkan tombol Algo Trading.";
+      PrintFormat("[SBT Bridge] %s (%s %s)", errMsg, action, rawSym);
+      Alert("SBT_MT5_AutoBridge: " + errMsg);
+      AckOrder(orderId, false, 0, 0.0, errMsg);
+      return;
+   }
+
    string sym = ResolveBrokerSymbol(rawSym);
+   if(!SymbolSelect(sym, true))
+   {
+      string errMsg = "Simbol tidak ditemukan di Market Watch MT5: " + sym;
+      PrintFormat("[SBT Bridge] %s", errMsg);
+      AckOrder(orderId, false, 0, 0.0, errMsg);
+      return;
+   }
+
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    if(digits <= 0) digits = 2;
 
@@ -298,29 +449,85 @@ void ExecuteSingleOrderJson(const string &orderJson)
 
    if(action == "OPEN")
    {
+      bool isBuy = (side == "LONG");
+      double mktPrice = GetLiveOrderPrice(sym, isBuy);
+      double refClose = GetLiveOrderPrice(sym, !isBuy);
+      if(mktPrice <= 0)
+      {
+         string errMsg = "Harga pasar MT5 belum tersedia untuk " + sym;
+         PrintFormat("[SBT Bridge] %s", errMsg);
+         AckOrder(orderId, false, 0, 0.0, errMsg);
+         return;
+      }
+
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(point <= 0) point = MathPow(10.0, -digits);
+      int stopsLvl = (int)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist = (double)MathMax(stopsLvl + 3, 10) * point;
+      double guardRef = refClose > 0 ? refClose : mktPrice;
+
+      // Auto-shift SL/TP by original web risk distance if web feed price differs from broker quote
+      if(isBuy)
+      {
+         if(normSl > 0 && normSl >= guardRef - minDist)
+         {
+            double dist = (webEntry > sl && sl > 0) ? MathMax(webEntry - sl, minDist) : minDist;
+            normSl = NormalizeDouble(guardRef - dist, digits);
+         }
+         if(normTp > 0 && normTp <= guardRef + minDist)
+         {
+            double dist = (tp > webEntry && tp > 0) ? MathMax(tp - webEntry, minDist) : minDist;
+            normTp = NormalizeDouble(guardRef + dist, digits);
+         }
+      }
+      else
+      {
+         if(normSl > 0 && normSl <= guardRef + minDist)
+         {
+            double dist = (sl > webEntry && sl > 0) ? MathMax(sl - webEntry, minDist) : minDist;
+            normSl = NormalizeDouble(guardRef + dist, digits);
+         }
+         if(normTp > 0 && normTp >= guardRef - minDist)
+         {
+            double dist = (webEntry > tp && tp > 0) ? MathMax(webEntry - tp, minDist) : minDist;
+            normTp = NormalizeDouble(guardRef - dist, digits);
+         }
+      }
+
       MqlTradeRequest req;
       MqlTradeResult  res;
       ZeroMemory(req);
       ZeroMemory(res);
 
-      bool isBuy = (side == "LONG");
       req.action       = TRADE_ACTION_DEAL;
       req.symbol       = sym;
-      req.volume       = lots;
+      req.volume       = NormalizeBrokerVolume(sym, lots);
       req.type         = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      req.price        = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+      req.price        = mktPrice;
       req.sl           = normSl;
       req.tp           = normTp;
       req.deviation    = (ulong)InpSlippagePts;
       req.magic        = (ulong)InpMagicNumber;
       req.comment      = StringSubstr("SBT:" + positionId, 0, 31);
-      req.type_filling = ResolveFillingMode(sym);
 
-      bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      bool sent = SendOrderWithFillingRetry(req, res);
+      if(!sent && (res.retcode == 10016 || res.retcode == TRADE_RETCODE_INVALID_STOPS))
+      {
+         // Fallback once without SL/TP if broker imposes strict dynamic freeze/stop levels
+         req.sl = 0.0;
+         req.tp = 0.0;
+         sent = SendOrderWithFillingRetry(req, res);
+      }
+
       ulong dealTicket = sent ? FindOpenTicketByTag(positionId, sym) : 0;
-      if(dealTicket == 0) dealTicket = (res.order > 0 ? res.order : res.deal);
+      if(dealTicket == 0 && sent) dealTicket = (res.order > 0 ? res.order : res.deal);
       double execPrice = res.price > 0 ? res.price : req.price;
       string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
+      if(!sent)
+      {
+         PrintFormat("[SBT Bridge] OPEN %s %s FAILED: %s (vol=%.2f px=%.5f sl=%.5f tp=%.5f)", side, sym, msg, req.volume, req.price, req.sl, req.tp);
+         Alert("SBT_MT5_AutoBridge GAGAL: " + sym + " (" + msg + ")");
+      }
       AckOrder(orderId, sent, dealTicket, execPrice, msg);
       return;
    }
@@ -372,17 +579,17 @@ void ExecuteSingleOrderJson(const string &orderJson)
       ZeroMemory(req);
       ZeroMemory(res);
 
-      req.action       = TRADE_ACTION_DEAL;
-      req.position     = posTicket;
-      req.symbol       = posSym;
-      req.volume       = posVol;
-      req.type         = (posType == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
-      req.price        = SymbolInfoDouble(posSym, (req.type == ORDER_TYPE_BUY) ? SYMBOL_ASK : SYMBOL_BID);
-      req.deviation    = (ulong)InpSlippagePts;
-      req.magic        = (ulong)InpMagicNumber;
-      req.type_filling = ResolveFillingMode(posSym);
+      bool closeBuy = (posType != POSITION_TYPE_BUY);
+      req.action   = TRADE_ACTION_DEAL;
+      req.position = posTicket;
+      req.symbol   = posSym;
+      req.volume   = posVol;
+      req.type     = closeBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      req.price    = GetLiveOrderPrice(posSym, closeBuy);
+      req.deviation = (ulong)InpSlippagePts;
+      req.magic    = (ulong)InpMagicNumber;
 
-      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      bool ok = SendOrderWithFillingRetry(req, res);
       double closePx = res.price > 0 ? res.price : req.price;
       string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, closePx, msg);
@@ -473,10 +680,14 @@ int OnInit()
       Alert("SBT_MT5_AutoBridge: Account login aktif (" + currentLogin + ") tidak cocok dengan InpMt5Login (" + InpMt5Login + ").");
       return(INIT_PARAMETERS_INCORRECT);
    }
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      Alert("SBT_MT5_AutoBridge: Aktifkan tombol Algo Trading di toolbar MT5 agar entry web bisa terbuka di MT5!");
+   }
    g_pollMs = MathMax(250, MathMin(10000, InpPollMs));
    EventSetMillisecondTimer(g_pollMs);
    SendHeartbeat();
-   PrintFormat("[SBT Bridge v1.03] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
+   PrintFormat("[SBT Bridge v1.04] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
    return(INIT_SUCCEEDED);
 }
 

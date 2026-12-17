@@ -1249,6 +1249,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   const mt5RefreshInFlightRef = useRef(false);
 
+  const notifiedMt5OrderStatesRef = useRef<Set<string>>(new Set());
+
   const refreshMt5Status = useCallback(async () => {
     if (mt5RefreshInFlightRef.current) return;
     mt5RefreshInFlightRef.current = true;
@@ -1291,9 +1293,25 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         const uid = firebaseUidRef.current;
         for (const o of incoming) {
           const old = prevMap.get(o.id);
-          if (old && old.status !== o.status && (o.status === 'EXECUTED' || o.status === 'FAILED')) {
+          const stateKey = `${o.id}:${o.status}`;
+          const updatedRecent = Boolean(o.updatedAt && Date.now() - Date.parse(o.updatedAt) < 20_000);
+          const transitioned = Boolean(old && old.status !== o.status);
+          if (
+            (o.status === 'EXECUTED' || o.status === 'FAILED') &&
+            (transitioned || (!old && updatedRecent)) &&
+            !notifiedMt5OrderStatesRef.current.has(stateKey)
+          ) {
+            notifiedMt5OrderStatesRef.current.add(stateKey);
+            if (notifiedMt5OrderStatesRef.current.size > 300) {
+              notifiedMt5OrderStatesRef.current.clear();
+            }
             if (uid) {
               syncMt5OrderToCloud(uid, o).catch(() => {});
+            }
+            if (o.status === 'FAILED') {
+              setErrorBanner(
+                `Order MT5 Gagal (${o.action} ${o.symbol}): ${o.brokerMessage || 'Ditolak oleh terminal MT5.'}`
+              );
             }
             const notif: AppNotification = {
               id: `notif_mt5ack_${Date.now()}_${o.id}`,
@@ -1309,6 +1327,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             setNotifications((prev) => [notif, ...prev].slice(0, 100));
           }
         }
+        mt5OrdersRef.current = incoming;
         setMt5Orders((prev) =>
           JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
         );
@@ -1427,7 +1446,14 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       takeProfit: number;
       mt5Ticket?: number;
     }): Promise<Mt5OrderCommand | null> => {
-      if (!mt5ConfigRef.current.enabled || !mt5ConfigRef.current.hasKey) {
+      if (mt5ConfigRef.current.enabled && !mt5ConfigRef.current.hasKey && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
+        const restored = await restoreMt5OnServerFromCloud();
+        if (restored?.config) {
+          mt5ConfigRef.current = restored.config;
+          setMt5Config(restored.config);
+        }
+      }
+      if (!mt5ConfigRef.current.enabled || (!mt5ConfigRef.current.hasKey && !mt5CloudVerifierRef.current?.keyHash)) {
         return null;
       }
       let res = await apiFetch('/api/mt5/orders', {
@@ -1437,6 +1463,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       if (res.status === 400 && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
         const restored = await restoreMt5OnServerFromCloud();
         if (restored?.config?.enabled) {
+          mt5ConfigRef.current = restored.config;
+          setMt5Config(restored.config);
           res = await apiFetch('/api/mt5/orders', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -1449,7 +1477,14 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
       const order = data.order as Mt5OrderCommand;
-      setMt5Orders((prev) => [order, ...prev.filter((o) => o.id !== order.id)].slice(0, 100));
+      setMt5Orders((prev) => {
+        const next = [order, ...prev.filter((o) => o.id !== order.id)].slice(0, 100);
+        mt5OrdersRef.current = next;
+        return next;
+      });
+      if (order.status === 'FAILED') {
+        setErrorBanner(`Order MT5 Gagal (${order.action} ${order.symbol}): ${order.brokerMessage || 'Ditolak.'}`);
+      }
 
       const uid = firebaseUidRef.current;
       if (uid) {
@@ -1469,13 +1504,26 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       };
       setNotifications((prev) => [notif, ...prev].slice(0, 100));
 
-      if (typeof window !== 'undefined' && order.status !== 'EXECUTED') {
+      if (typeof window !== 'undefined' && order.status !== 'EXECUTED' && order.status !== 'FAILED') {
         window.setTimeout(() => {
           void refreshMt5Status();
         }, 450);
         window.setTimeout(() => {
           void refreshMt5Status();
         }, 1050);
+        window.setTimeout(() => {
+          void refreshMt5Status();
+        }, 2100);
+        if (order.action === 'OPEN') {
+          window.setTimeout(() => {
+            const latest = mt5OrdersRef.current.find((x) => x.id === order.id);
+            if (latest && latest.status === 'PENDING') {
+              setErrorBanner(
+                `Order ${order.symbol} belum diambil EA MT5 setelah 4,5 detik. Pastikan MT5 & EA SBT_MT5_AutoBridge v1.04 aktif (Algo Trading ON) dengan URL WebRequest yang sama.`
+              );
+            }
+          }, 4500);
+        }
       }
 
       return order;
@@ -1504,7 +1552,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         );
       });
 
-      const mt5Enabled = Boolean(mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey);
+      const hasMt5Credentials = Boolean(mt5ConfigRef.current.hasKey || mt5CloudVerifierRef.current?.keyHash);
+      if (mt5ConfigRef.current.enabled && !hasMt5Credentials && (createdList.length > 0 || closedList.length > 0)) {
+        setErrorBanner('Auto-Sync MT5 aktif, tetapi Kata Kunci MT5 belum tersimpan di server. Buka tab MT5 Auto-Sync lalu klik Simpan & Hubungkan MT5.');
+      }
+      const mt5Enabled = Boolean(mt5ConfigRef.current.enabled && hasMt5Credentials);
 
       for (const created of createdList) {
         logActivity({

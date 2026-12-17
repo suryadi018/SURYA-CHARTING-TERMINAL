@@ -2873,10 +2873,13 @@ var lastMt5BrowserActiveAt = 0;
 var pendingKvSyncPromise = null;
 var pendingKvWritePromise = null;
 function markMt5BrowserActive() {
-  lastMt5BrowserActiveAt = Date.now();
+  const now = Date.now();
+  lastMt5BrowserActiveAt = now;
+  store.mt5BrowserActiveAt = Math.max(store.mt5BrowserActiveAt || 0, now);
 }
 function isMt5BrowserActive() {
-  return Date.now() - lastMt5BrowserActiveAt <= 25e3;
+  const activeAt = Math.max(lastMt5BrowserActiveAt, store.mt5BrowserActiveAt || 0);
+  return Date.now() - activeAt <= 25e3;
 }
 function loadStore() {
   try {
@@ -2889,7 +2892,8 @@ function loadStore() {
       if (parsed && typeof parsed === "object") {
         store = {
           users: parsed.users || {},
-          workspaces: parsed.workspaces || { guest: createDefaultWorkspace() }
+          workspaces: parsed.workspaces || { guest: createDefaultWorkspace() },
+          mt5BrowserActiveAt: typeof parsed.mt5BrowserActiveAt === "number" ? parsed.mt5BrowserActiveAt : 0
         };
       }
     }
@@ -2924,11 +2928,72 @@ function mergeMt5OrdersUnion(localOrders = [], remoteOrders = []) {
   }
   return Array.from(byId.values()).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))).slice(0, 150);
 }
-async function syncStoreFromCloudKv(force = false) {
+function mergeRemoteIntoLocalStore(parsed) {
+  if (!parsed || typeof parsed !== "object") return;
+  const nextWorkspaces = { ...store.workspaces };
+  for (const [uid, remoteWs] of Object.entries(parsed.workspaces || {})) {
+    const localWs = nextWorkspaces[uid];
+    if (!localWs) {
+      nextWorkspaces[uid] = remoteWs;
+      continue;
+    }
+    const localHb = localWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(localWs.mt5Telemetry.lastHeartbeatAt) : 0;
+    const remoteHb = remoteWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(remoteWs.mt5Telemetry.lastHeartbeatAt) : 0;
+    const localCfgAt = String(localWs.mt5Config?.updatedAt || "");
+    const remoteCfgAt = String(remoteWs.mt5Config?.updatedAt || "");
+    const nextMt5Config = localCfgAt > remoteCfgAt ? localWs.mt5Config : remoteCfgAt > localCfgAt ? remoteWs.mt5Config : localWs.mt5Config?.secretHash ? localWs.mt5Config : remoteWs.mt5Config;
+    nextWorkspaces[uid] = {
+      ...remoteWs,
+      ...localWs,
+      positions: Array.isArray(localWs.positions) && localWs.positions.length >= (remoteWs.positions?.length || 0) ? localWs.positions : remoteWs.positions,
+      mt5Config: nextMt5Config,
+      mt5Telemetry: localHb >= remoteHb ? localWs.mt5Telemetry : remoteWs.mt5Telemetry,
+      mt5Orders: mergeMt5OrdersUnion(localWs.mt5Orders, remoteWs.mt5Orders)
+    };
+  }
+  const mergedBrowserActiveAt = Math.max(
+    lastMt5BrowserActiveAt,
+    store.mt5BrowserActiveAt || 0,
+    typeof parsed.mt5BrowserActiveAt === "number" ? parsed.mt5BrowserActiveAt : 0
+  );
+  lastMt5BrowserActiveAt = mergedBrowserActiveAt;
+  store = {
+    users: { ...store.users, ...parsed.users || {} },
+    workspaces: nextWorkspaces,
+    mt5BrowserActiveAt: mergedBrowserActiveAt
+  };
+  if (!store.workspaces.guest) {
+    store.workspaces.guest = createDefaultWorkspace();
+  }
+}
+async function fetchStoreSnapshotFromCloudKv(kv) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3e3);
+  try {
+    const res = await fetch(kv.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["GET", KV_STORE_KEY]),
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data?.result || typeof data.result !== "string") return null;
+    return JSON.parse(data.result);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function syncStoreFromCloudKv(options = false) {
   const kv = getCloudKvConfig();
   if (!kv) return;
+  const force = typeof options === "boolean" ? options : Boolean(options.force);
+  const customMin = typeof options === "object" ? options.minIntervalMs : void 0;
   const now = Date.now();
-  const minIntervalMs = force ? 0 : isMt5BrowserActive() ? 150 : 4e3;
+  const minIntervalMs = force ? 0 : typeof customMin === "number" ? customMin : isMt5BrowserActive() ? 150 : 4e3;
   if (now - lastKvSyncAt < minIntervalMs) return;
   if (pendingKvSyncPromise) {
     await pendingKvSyncPromise;
@@ -2936,49 +3001,10 @@ async function syncStoreFromCloudKv(force = false) {
   }
   pendingKvSyncPromise = (async () => {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3e3);
-      const res = await fetch(kv.url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${kv.token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(["GET", KV_STORE_KEY]),
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      if (!res.ok) return;
+      const parsed = await fetchStoreSnapshotFromCloudKv(kv);
       lastKvSyncAt = Date.now();
-      const data = await res.json().catch(() => null);
-      if (!data?.result || typeof data.result !== "string") return;
-      const parsed = JSON.parse(data.result);
-      if (parsed && typeof parsed === "object") {
-        const nextWorkspaces = { ...store.workspaces };
-        for (const [uid, remoteWs] of Object.entries(parsed.workspaces || {})) {
-          const localWs = nextWorkspaces[uid];
-          if (!localWs) {
-            nextWorkspaces[uid] = remoteWs;
-            continue;
-          }
-          const localHb = localWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(localWs.mt5Telemetry.lastHeartbeatAt) : 0;
-          const remoteHb = remoteWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(remoteWs.mt5Telemetry.lastHeartbeatAt) : 0;
-          const localCfgAt = String(localWs.mt5Config?.updatedAt || "");
-          const remoteCfgAt = String(remoteWs.mt5Config?.updatedAt || "");
-          nextWorkspaces[uid] = {
-            ...remoteWs,
-            mt5Config: localCfgAt > remoteCfgAt ? localWs.mt5Config : remoteWs.mt5Config,
-            mt5Telemetry: localHb > remoteHb ? localWs.mt5Telemetry : remoteWs.mt5Telemetry,
-            mt5Orders: mergeMt5OrdersUnion(localWs.mt5Orders, remoteWs.mt5Orders)
-          };
-        }
-        store = {
-          users: { ...store.users, ...parsed.users || {} },
-          workspaces: nextWorkspaces
-        };
-        if (!store.workspaces.guest) {
-          store.workspaces.guest = createDefaultWorkspace();
-        }
+      if (parsed) {
+        mergeRemoteIntoLocalStore(parsed);
       }
     } catch {
     } finally {
@@ -2999,6 +3025,10 @@ async function saveStoreToCloudKv(force = false) {
   }
   pendingKvWritePromise = (async () => {
     try {
+      const remote = await fetchStoreSnapshotFromCloudKv(kv).catch(() => null);
+      if (remote) {
+        mergeRemoteIntoLocalStore(remote);
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 3e3);
       const res = await fetch(kv.url, {
@@ -3221,7 +3251,7 @@ function generateMql5BridgeEa(options) {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.03"
+#property version   "1.04"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -3288,29 +3318,133 @@ bool ExtractJsonBool(const string &json, const string key)
    return (val == "true" || val == "1");
 }
 
-string ResolveBrokerSymbol(string baseSym)
+bool TrySelectBrokerCandidate(string token)
 {
-   if(SymbolSelect(baseSym, true)) return baseSym;
-   if(InpSymbolSuffix != "")
-   {
-      string withSuffix = baseSym + InpSymbolSuffix;
-      if(SymbolSelect(withSuffix, true)) return withSuffix;
-   }
+   if(token == "") return false;
+   if(SymbolSelect(token, true)) return true;
+   if(InpSymbolSuffix != "" && SymbolSelect(token + InpSymbolSuffix, true)) return true;
    int total = SymbolsTotal(false);
    for(int i = 0; i < total; i++)
    {
       string cand = SymbolName(i, false);
-      if(StringFind(cand, baseSym) == 0 && SymbolSelect(cand, true))
+      if(StringFind(cand, token) == 0 && SymbolSelect(cand, true))
+         return true;
+   }
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) >= 0 && SymbolSelect(cand, true))
+         return true;
+   }
+   return false;
+}
+
+string FindMatchingSymbolName(string token)
+{
+   if(SymbolSelect(token, true)) return token;
+   if(InpSymbolSuffix != "" && SymbolSelect(token + InpSymbolSuffix, true)) return token + InpSymbolSuffix;
+   int total = SymbolsTotal(false);
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) == 0 && SymbolSelect(cand, true))
          return cand;
    }
+   for(int i = 0; i < total; i++)
+   {
+      string cand = SymbolName(i, false);
+      if(StringFind(cand, token) >= 0 && SymbolSelect(cand, true))
+         return cand;
+   }
+   return "";
+}
+
+string ResolveBrokerSymbol(string baseSym)
+{
+   string found = FindMatchingSymbolName(baseSym);
+   if(found != "") return found;
+
+   if(baseSym == "XAUUSD")
+   {
+      found = FindMatchingSymbolName("GOLD");
+      if(found != "") return found;
+   }
+   else if(baseSym == "SPX500")
+   {
+      string aliases[3] = {"US500", "SP500", "USA500"};
+      for(int k = 0; k < 3; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
+   else if(baseSym == "NAS100")
+   {
+      string aliases[3] = {"USTEC", "US100", "NDX"};
+      for(int k = 0; k < 3; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
+   else if(baseSym == "WTI")
+   {
+      string aliases[2] = {"USOIL", "XTIUSD"};
+      for(int k = 0; k < 2; k++)
+      {
+         found = FindMatchingSymbolName(aliases[k]);
+         if(found != "") return found;
+      }
+   }
    return baseSym;
+}
+
+double GetLiveOrderPrice(string sym, bool isBuy)
+{
+   MqlTick tick;
+   ZeroMemory(tick);
+   if(SymbolInfoTick(sym, tick))
+   {
+      double px = isBuy ? tick.ask : tick.bid;
+      if(px > 0) return px;
+   }
+   double fallback = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+   if(fallback > 0) return fallback;
+   Sleep(80);
+   if(SymbolInfoTick(sym, tick))
+   {
+      double px2 = isBuy ? tick.ask : tick.bid;
+      if(px2 > 0) return px2;
+   }
+   return SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+}
+
+double NormalizeBrokerVolume(string sym, double reqVol)
+{
+   double minVol  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double maxVol  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
+   double stepVol = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(minVol <= 0) minVol = 0.01;
+   if(maxVol <= 0) maxVol = 100.0;
+   if(stepVol <= 0) stepVol = 0.01;
+
+   double v = MathMax(minVol, MathMin(maxVol, reqVol));
+   v = MathFloor((v + stepVol * 0.5) / stepVol) * stepVol;
+   v = MathMax(minVol, MathMin(maxVol, v));
+
+   int volDigits = 2;
+   if(stepVol >= 1.0) volDigits = 0;
+   else if(stepVol >= 0.1) volDigits = 1;
+   else if(stepVol >= 0.01) volDigits = 2;
+   else volDigits = 3;
+   return NormalizeDouble(v, volDigits);
 }
 
 ENUM_ORDER_TYPE_FILLING ResolveFillingMode(string sym)
 {
    long filling = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
-   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
    if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC) return ORDER_FILLING_IOC;
+   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK) return ORDER_FILLING_FOK;
    return ORDER_FILLING_RETURN;
 }
 
@@ -3319,9 +3453,34 @@ bool IsTradeRetcodeSuccess(uint retcode)
    return (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL);
 }
 
+bool SendOrderWithFillingRetry(MqlTradeRequest &req, MqlTradeResult &res)
+{
+   ENUM_ORDER_TYPE_FILLING primary = ResolveFillingMode(req.symbol);
+   req.type_filling = primary;
+   ZeroMemory(res);
+   if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+      return true;
+
+   if(res.retcode == 10030 || res.retcode == TRADE_RETCODE_INVALID_FILL)
+   {
+      ENUM_ORDER_TYPE_FILLING fallbacks[3] = { ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN };
+      for(int i = 0; i < 3; i++)
+      {
+         if(fallbacks[i] == primary) continue;
+         req.type_filling = fallbacks[i];
+         ZeroMemory(res);
+         if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+            return true;
+         if(res.retcode != 10030 && res.retcode != TRADE_RETCODE_INVALID_FILL)
+            break;
+      }
+   }
+   return false;
+}
+
 ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
 {
-   string expectedComment = "SBT:" + positionId;
+   string expectedComment = StringSubstr("SBT:" + positionId, 0, 31);
    int total = PositionsTotal();
    // First pass: exact SBT positionId tag match
    for(int i = total - 1; i >= 0; i--)
@@ -3358,7 +3517,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 2500, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 3000, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();
@@ -3454,7 +3613,11 @@ void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string ms
       EscapeJson(msg)
    );
    string resp = "";
-   PostJson("/api/mt5/bridge/ack", payload, resp);
+   for(int attempt = 0; attempt < 2; attempt++)
+   {
+      if(PostJson("/api/mt5/bridge/ack", payload, resp)) return;
+      Sleep(120);
+   }
 }
 
 void ExecuteSingleOrderJson(const string &orderJson)
@@ -3465,13 +3628,31 @@ void ExecuteSingleOrderJson(const string &orderJson)
    string rawSym     = ExtractJsonString(orderJson, "symbol");
    string side       = ExtractJsonString(orderJson, "side");
    double lots       = ExtractJsonDouble(orderJson, "lotSize");
+   double webEntry   = ExtractJsonDouble(orderJson, "entryPrice");
    double sl         = ExtractJsonDouble(orderJson, "stopLoss");
    double tp         = ExtractJsonDouble(orderJson, "takeProfit");
    ulong  reqTicket  = (ulong)StringToInteger(ExtractJsonString(orderJson, "mt5Ticket"));
 
    if(orderId == "" || rawSym == "") return;
 
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      string errMsg = "Algo Trading NONAKTIF di MT5! Aktifkan tombol Algo Trading.";
+      PrintFormat("[SBT Bridge] %s (%s %s)", errMsg, action, rawSym);
+      Alert("SBT_MT5_AutoBridge: " + errMsg);
+      AckOrder(orderId, false, 0, 0.0, errMsg);
+      return;
+   }
+
    string sym = ResolveBrokerSymbol(rawSym);
+   if(!SymbolSelect(sym, true))
+   {
+      string errMsg = "Simbol tidak ditemukan di Market Watch MT5: " + sym;
+      PrintFormat("[SBT Bridge] %s", errMsg);
+      AckOrder(orderId, false, 0, 0.0, errMsg);
+      return;
+   }
+
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    if(digits <= 0) digits = 2;
 
@@ -3480,29 +3661,85 @@ void ExecuteSingleOrderJson(const string &orderJson)
 
    if(action == "OPEN")
    {
+      bool isBuy = (side == "LONG");
+      double mktPrice = GetLiveOrderPrice(sym, isBuy);
+      double refClose = GetLiveOrderPrice(sym, !isBuy);
+      if(mktPrice <= 0)
+      {
+         string errMsg = "Harga pasar MT5 belum tersedia untuk " + sym;
+         PrintFormat("[SBT Bridge] %s", errMsg);
+         AckOrder(orderId, false, 0, 0.0, errMsg);
+         return;
+      }
+
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(point <= 0) point = MathPow(10.0, -digits);
+      int stopsLvl = (int)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist = (double)MathMax(stopsLvl + 3, 10) * point;
+      double guardRef = refClose > 0 ? refClose : mktPrice;
+
+      // Auto-shift SL/TP by original web risk distance if web feed price differs from broker quote
+      if(isBuy)
+      {
+         if(normSl > 0 && normSl >= guardRef - minDist)
+         {
+            double dist = (webEntry > sl && sl > 0) ? MathMax(webEntry - sl, minDist) : minDist;
+            normSl = NormalizeDouble(guardRef - dist, digits);
+         }
+         if(normTp > 0 && normTp <= guardRef + minDist)
+         {
+            double dist = (tp > webEntry && tp > 0) ? MathMax(tp - webEntry, minDist) : minDist;
+            normTp = NormalizeDouble(guardRef + dist, digits);
+         }
+      }
+      else
+      {
+         if(normSl > 0 && normSl <= guardRef + minDist)
+         {
+            double dist = (sl > webEntry && sl > 0) ? MathMax(sl - webEntry, minDist) : minDist;
+            normSl = NormalizeDouble(guardRef + dist, digits);
+         }
+         if(normTp > 0 && normTp >= guardRef - minDist)
+         {
+            double dist = (webEntry > tp && tp > 0) ? MathMax(webEntry - tp, minDist) : minDist;
+            normTp = NormalizeDouble(guardRef - dist, digits);
+         }
+      }
+
       MqlTradeRequest req;
       MqlTradeResult  res;
       ZeroMemory(req);
       ZeroMemory(res);
 
-      bool isBuy = (side == "LONG");
       req.action       = TRADE_ACTION_DEAL;
       req.symbol       = sym;
-      req.volume       = lots;
+      req.volume       = NormalizeBrokerVolume(sym, lots);
       req.type         = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      req.price        = SymbolInfoDouble(sym, isBuy ? SYMBOL_ASK : SYMBOL_BID);
+      req.price        = mktPrice;
       req.sl           = normSl;
       req.tp           = normTp;
       req.deviation    = (ulong)InpSlippagePts;
       req.magic        = (ulong)InpMagicNumber;
       req.comment      = StringSubstr("SBT:" + positionId, 0, 31);
-      req.type_filling = ResolveFillingMode(sym);
 
-      bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      bool sent = SendOrderWithFillingRetry(req, res);
+      if(!sent && (res.retcode == 10016 || res.retcode == TRADE_RETCODE_INVALID_STOPS))
+      {
+         // Fallback once without SL/TP if broker imposes strict dynamic freeze/stop levels
+         req.sl = 0.0;
+         req.tp = 0.0;
+         sent = SendOrderWithFillingRetry(req, res);
+      }
+
       ulong dealTicket = sent ? FindOpenTicketByTag(positionId, sym) : 0;
-      if(dealTicket == 0) dealTicket = (res.order > 0 ? res.order : res.deal);
+      if(dealTicket == 0 && sent) dealTicket = (res.order > 0 ? res.order : res.deal);
       double execPrice = res.price > 0 ? res.price : req.price;
       string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
+      if(!sent)
+      {
+         PrintFormat("[SBT Bridge] OPEN %s %s FAILED: %s (vol=%.2f px=%.5f sl=%.5f tp=%.5f)", side, sym, msg, req.volume, req.price, req.sl, req.tp);
+         Alert("SBT_MT5_AutoBridge GAGAL: " + sym + " (" + msg + ")");
+      }
       AckOrder(orderId, sent, dealTicket, execPrice, msg);
       return;
    }
@@ -3554,17 +3791,17 @@ void ExecuteSingleOrderJson(const string &orderJson)
       ZeroMemory(req);
       ZeroMemory(res);
 
-      req.action       = TRADE_ACTION_DEAL;
-      req.position     = posTicket;
-      req.symbol       = posSym;
-      req.volume       = posVol;
-      req.type         = (posType == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
-      req.price        = SymbolInfoDouble(posSym, (req.type == ORDER_TYPE_BUY) ? SYMBOL_ASK : SYMBOL_BID);
-      req.deviation    = (ulong)InpSlippagePts;
-      req.magic        = (ulong)InpMagicNumber;
-      req.type_filling = ResolveFillingMode(posSym);
+      bool closeBuy = (posType != POSITION_TYPE_BUY);
+      req.action   = TRADE_ACTION_DEAL;
+      req.position = posTicket;
+      req.symbol   = posSym;
+      req.volume   = posVol;
+      req.type     = closeBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      req.price    = GetLiveOrderPrice(posSym, closeBuy);
+      req.deviation = (ulong)InpSlippagePts;
+      req.magic    = (ulong)InpMagicNumber;
 
-      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      bool ok = SendOrderWithFillingRetry(req, res);
       double closePx = res.price > 0 ? res.price : req.price;
       string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, closePx, msg);
@@ -3655,10 +3892,14 @@ int OnInit()
       Alert("SBT_MT5_AutoBridge: Account login aktif (" + currentLogin + ") tidak cocok dengan InpMt5Login (" + InpMt5Login + ").");
       return(INIT_PARAMETERS_INCORRECT);
    }
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      Alert("SBT_MT5_AutoBridge: Aktifkan tombol Algo Trading di toolbar MT5 agar entry web bisa terbuka di MT5!");
+   }
    g_pollMs = MathMax(250, MathMin(10000, InpPollMs));
    EventSetMillisecondTimer(g_pollMs);
    SendHeartbeat();
-   PrintFormat("[SBT Bridge v1.03] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
+   PrintFormat("[SBT Bridge v1.04] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
    return(INIT_SUCCEEDED);
 }
 
@@ -3757,6 +3998,20 @@ async function executeMetaApiTradeIfConfigured(params) {
   }
 }
 
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "gen-lang-client-0959185750",
+  appId: "1:1061921765291:web:c058b6183d10125315c4ee",
+  apiKey: "AIzaSyBH_bUJvnKpI9szASeQvDorYE9whIN0vy8",
+  authDomain: "gen-lang-client-0959185750.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-suryabaffettermi-b5858ef5-e9b4-486d-8d21-98425ea9853f",
+  storageBucket: "gen-lang-client-0959185750.firebasestorage.app",
+  messagingSenderId: "1061921765291",
+  measurementId: "",
+  oAuthClientId: "1061921765291-7p8g15lv2s0j4u5ie5dlclu5hpmqa7e1.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
 // server/app.ts
 function computeLiveMt5Telemetry(ws) {
   const base = ws.mt5Telemetry || createDefaultMt5Telemetry();
@@ -3832,14 +4087,16 @@ function applyMt5TelemetryPayload(ws, b, nowIso) {
   };
   return { hasMetrics, metricsChanged };
 }
-var firebaseApiKey = "";
-try {
-  const cfgPath = import_node_path3.default.resolve(process.cwd(), "firebase-applet-config.json");
-  if (import_node_fs3.default.existsSync(cfgPath)) {
-    const cfg = JSON.parse(import_node_fs3.default.readFileSync(cfgPath, "utf8"));
-    firebaseApiKey = cfg?.apiKey || "";
+var firebaseApiKey = firebase_applet_config_default?.apiKey || "";
+if (!firebaseApiKey) {
+  try {
+    const cfgPath = import_node_path3.default.resolve(process.cwd(), "firebase-applet-config.json");
+    if (import_node_fs3.default.existsSync(cfgPath)) {
+      const cfg = JSON.parse(import_node_fs3.default.readFileSync(cfgPath, "utf8"));
+      firebaseApiKey = cfg?.apiKey || "";
+    }
+  } catch {
   }
-} catch {
 }
 var verifiedGoogleTokenCache = /* @__PURE__ */ new Map();
 async function verifyGoogleBearerToken(token) {
@@ -4309,7 +4566,10 @@ function createApiApp() {
   });
   app.use("/api/mt5", async (req, _res, next) => {
     const forceSync = req.method === "PUT" || req.method === "DELETE" || req.path === "/orders" || req.path === "/restore" || req.path === "/bridge/ack";
-    await syncStoreFromCloudKv(forceSync);
+    await syncStoreFromCloudKv({
+      force: forceSync,
+      minIntervalMs: req.path === "/bridge/poll" ? 150 : void 0
+    });
     next();
   });
   app.get("/api/mt5/config", async (req, res) => {
@@ -4442,7 +4702,10 @@ function createApiApp() {
     try {
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
-      ws.mt5Config = createDefaultMt5Config();
+      ws.mt5Config = {
+        ...createDefaultMt5Config(),
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
       ws.mt5Telemetry = createDefaultMt5Telemetry();
       clearMt5CredentialCache();
       await saveStoreAsync({ forceKv: true });

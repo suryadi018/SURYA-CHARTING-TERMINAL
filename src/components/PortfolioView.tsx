@@ -455,7 +455,7 @@ export function PortfolioView() {
             <div className="bg-[#090E18] border border-slate-800/80 rounded px-3 py-2.5 text-xs text-slate-400">
               {mt5Telemetry.connected
                 ? 'Belum ada posisi terbuka aktif di MetaTrader 5 saat ini. Buka posisi di Chart atau Portfolio untuk sync otomatis (< 2 detik).'
-                : 'EA MT5 Bridge v1.03 akan menampilkan posisi terbuka, harga berjalan, dan profit/equity real-time tepat di sini.'}
+                : 'EA MT5 Bridge v1.04 akan menampilkan posisi terbuka, harga berjalan, dan profit/equity real-time tepat di sini.'}
             </div>
           )}
         </section>

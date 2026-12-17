@@ -3443,7 +3443,8 @@
         "magicNumber": 202605,
         "slippagePoints": 30,
         "executionMode": "BRIDGE_EA",
-        "metaApiAccountId": ""
+        "metaApiAccountId": "",
+        "updatedAt": "2026-12-17T11:45:33.517Z"
       },
       "mt5Telemetry": {
         "connected": false,
@@ -3452,7 +3453,7 @@
       },
       "mt5Orders": [
         {
-          "id": "mt5o_1797504851589_n08ry5",
+          "id": "mt5o_1797507933511_mhybnx",
           "positionId": "mt5t_88112233",
           "mt5Login": "99887766",
           "action": "CLOSE",
@@ -3465,8 +3466,92 @@
           "status": "PENDING",
           "mt5Ticket": 88112233,
           "brokerMessage": "Menunggu polling MT5 Bridge EA...",
+          "createdAt": "2026-12-17T11:45:33.511Z",
+          "updatedAt": "2026-12-17T11:45:33.511Z"
+        },
+        {
+          "id": "mt5o_1797507933503_yvlbox",
+          "positionId": "pos_batch_2",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "lotSize": 0.1,
+          "entryPrice": 2660,
+          "stopLoss": 2675,
+          "takeProfit": 2630,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "createdAt": "2026-12-17T11:45:33.503Z",
+          "updatedAt": "2026-12-17T11:45:33.507Z"
+        },
+        {
+          "id": "mt5o_1797507933500_sxyn32",
+          "positionId": "pos_batch_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.085,
+          "stopLoss": 1.08,
+          "takeProfit": 1.095,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "createdAt": "2026-12-17T11:45:33.500Z",
+          "updatedAt": "2026-12-17T11:45:33.507Z"
+        },
+        {
+          "id": "mt5o_1797507933402_zkhxba",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "MT5 Retcode 10009",
+          "createdAt": "2026-12-17T11:45:33.402Z",
+          "updatedAt": "2026-12-17T11:45:33.486Z",
+          "executedPrice": 2645.6
+        },
+        {
+          "id": "mt5o_1797507894095_0y89vb",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "SENT",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "createdAt": "2026-12-17T11:44:54.095Z",
+          "updatedAt": "2026-12-17T11:44:54.239Z"
+        },
+        {
+          "id": "mt5o_1797504851589_n08ry5",
+          "positionId": "mt5t_88112233",
+          "mt5Login": "99887766",
+          "action": "CLOSE",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.0899,
+          "stopLoss": 0,
+          "takeProfit": 0,
+          "status": "SENT",
+          "mt5Ticket": 88112233,
+          "brokerMessage": "Dikirim ke terminal MT5...",
           "createdAt": "2026-12-17T10:54:11.589Z",
-          "updatedAt": "2026-12-17T10:54:11.589Z"
+          "updatedAt": "2026-12-17T11:44:54.239Z"
         },
         {
           "id": "mt5o_1797504851581_87mfi6",
@@ -3682,5 +3767,6 @@
         }
       ]
     }
-  }
+  },
+  "mt5BrowserActiveAt": 1797507933515
 }

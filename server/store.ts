@@ -63,6 +63,7 @@ export interface UserWorkspace {
 interface StoreData {
   users: Record<string, StoredUser>;
   workspaces: Record<string, UserWorkspace>;
+  mt5BrowserActiveAt?: number;
 }
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL_ENV);
@@ -309,11 +310,14 @@ let pendingKvSyncPromise: Promise<void> | null = null;
 let pendingKvWritePromise: Promise<void> | null = null;
 
 export function markMt5BrowserActive(): void {
-  lastMt5BrowserActiveAt = Date.now();
+  const now = Date.now();
+  lastMt5BrowserActiveAt = now;
+  store.mt5BrowserActiveAt = Math.max(store.mt5BrowserActiveAt || 0, now);
 }
 
 export function isMt5BrowserActive(): boolean {
-  return Date.now() - lastMt5BrowserActiveAt <= 25_000;
+  const activeAt = Math.max(lastMt5BrowserActiveAt, store.mt5BrowserActiveAt || 0);
+  return Date.now() - activeAt <= 25_000;
 }
 
 function loadStore() {
@@ -328,6 +332,7 @@ function loadStore() {
         store = {
           users: parsed.users || {},
           workspaces: parsed.workspaces || { guest: createDefaultWorkspace() },
+          mt5BrowserActiveAt: typeof parsed.mt5BrowserActiveAt === 'number' ? parsed.mt5BrowserActiveAt : 0,
         };
       }
     }
@@ -370,11 +375,97 @@ export function mergeMt5OrdersUnion(
     .slice(0, 150);
 }
 
-export async function syncStoreFromCloudKv(force = false): Promise<void> {
+function mergeRemoteIntoLocalStore(parsed: StoreData): void {
+  if (!parsed || typeof parsed !== 'object') return;
+  const nextWorkspaces: Record<string, UserWorkspace> = { ...store.workspaces };
+  for (const [uid, remoteWs] of Object.entries(parsed.workspaces || {})) {
+    const localWs = nextWorkspaces[uid];
+    if (!localWs) {
+      nextWorkspaces[uid] = remoteWs;
+      continue;
+    }
+    const localHb = localWs.mt5Telemetry?.lastHeartbeatAt
+      ? Date.parse(localWs.mt5Telemetry.lastHeartbeatAt)
+      : 0;
+    const remoteHb = remoteWs.mt5Telemetry?.lastHeartbeatAt
+      ? Date.parse(remoteWs.mt5Telemetry.lastHeartbeatAt)
+      : 0;
+    const localCfgAt = String(localWs.mt5Config?.updatedAt || '');
+    const remoteCfgAt = String(remoteWs.mt5Config?.updatedAt || '');
+    const nextMt5Config =
+      localCfgAt > remoteCfgAt
+        ? localWs.mt5Config
+        : remoteCfgAt > localCfgAt
+        ? remoteWs.mt5Config
+        : localWs.mt5Config?.secretHash
+        ? localWs.mt5Config
+        : remoteWs.mt5Config;
+
+    nextWorkspaces[uid] = {
+      ...remoteWs,
+      ...localWs,
+      positions:
+        Array.isArray(localWs.positions) && localWs.positions.length >= (remoteWs.positions?.length || 0)
+          ? localWs.positions
+          : remoteWs.positions,
+      mt5Config: nextMt5Config,
+      mt5Telemetry: localHb >= remoteHb ? localWs.mt5Telemetry : remoteWs.mt5Telemetry,
+      mt5Orders: mergeMt5OrdersUnion(localWs.mt5Orders, remoteWs.mt5Orders),
+    };
+  }
+  const mergedBrowserActiveAt = Math.max(
+    lastMt5BrowserActiveAt,
+    store.mt5BrowserActiveAt || 0,
+    typeof parsed.mt5BrowserActiveAt === 'number' ? parsed.mt5BrowserActiveAt : 0
+  );
+  lastMt5BrowserActiveAt = mergedBrowserActiveAt;
+  store = {
+    users: { ...store.users, ...(parsed.users || {}) },
+    workspaces: nextWorkspaces,
+    mt5BrowserActiveAt: mergedBrowserActiveAt,
+  };
+  if (!store.workspaces.guest) {
+    store.workspaces.guest = createDefaultWorkspace();
+  }
+}
+
+async function fetchStoreSnapshotFromCloudKv(kv: { url: string; token: string }): Promise<StoreData | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(kv.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['GET', KV_STORE_KEY]),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { result?: string | null } | null;
+    if (!data?.result || typeof data.result !== 'string') return null;
+    return JSON.parse(data.result) as StoreData;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function syncStoreFromCloudKv(
+  options: boolean | { force?: boolean; minIntervalMs?: number } = false
+): Promise<void> {
   const kv = getCloudKvConfig();
   if (!kv) return;
+  const force = typeof options === 'boolean' ? options : Boolean(options.force);
+  const customMin = typeof options === 'object' ? options.minIntervalMs : undefined;
   const now = Date.now();
-  const minIntervalMs = force ? 0 : isMt5BrowserActive() ? 150 : 4000;
+  const minIntervalMs = force
+    ? 0
+    : typeof customMin === 'number'
+    ? customMin
+    : isMt5BrowserActive()
+    ? 150
+    : 4000;
   if (now - lastKvSyncAt < minIntervalMs) return;
   if (pendingKvSyncPromise) {
     await pendingKvSyncPromise;
@@ -383,53 +474,10 @@ export async function syncStoreFromCloudKv(force = false): Promise<void> {
 
   pendingKvSyncPromise = (async () => {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(kv.url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${kv.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(['GET', KV_STORE_KEY]),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) return;
+      const parsed = await fetchStoreSnapshotFromCloudKv(kv);
       lastKvSyncAt = Date.now();
-      const data = (await res.json().catch(() => null)) as { result?: string | null } | null;
-      if (!data?.result || typeof data.result !== 'string') return;
-      const parsed = JSON.parse(data.result) as StoreData;
-      if (parsed && typeof parsed === 'object') {
-        const nextWorkspaces: Record<string, UserWorkspace> = { ...store.workspaces };
-        for (const [uid, remoteWs] of Object.entries(parsed.workspaces || {})) {
-          const localWs = nextWorkspaces[uid];
-          if (!localWs) {
-            nextWorkspaces[uid] = remoteWs;
-            continue;
-          }
-          const localHb = localWs.mt5Telemetry?.lastHeartbeatAt
-            ? Date.parse(localWs.mt5Telemetry.lastHeartbeatAt)
-            : 0;
-          const remoteHb = remoteWs.mt5Telemetry?.lastHeartbeatAt
-            ? Date.parse(remoteWs.mt5Telemetry.lastHeartbeatAt)
-            : 0;
-          const localCfgAt = String(localWs.mt5Config?.updatedAt || '');
-          const remoteCfgAt = String(remoteWs.mt5Config?.updatedAt || '');
-          nextWorkspaces[uid] = {
-            ...remoteWs,
-            mt5Config: localCfgAt > remoteCfgAt ? localWs.mt5Config : remoteWs.mt5Config,
-            mt5Telemetry: localHb > remoteHb ? localWs.mt5Telemetry : remoteWs.mt5Telemetry,
-            mt5Orders: mergeMt5OrdersUnion(localWs.mt5Orders, remoteWs.mt5Orders),
-          };
-        }
-        store = {
-          users: { ...store.users, ...(parsed.users || {}) },
-          workspaces: nextWorkspaces,
-        };
-        if (!store.workspaces.guest) {
-          store.workspaces.guest = createDefaultWorkspace();
-        }
+      if (parsed) {
+        mergeRemoteIntoLocalStore(parsed);
       }
     } catch {
       // fallback to local in-memory/tmp store cleanly
@@ -454,6 +502,11 @@ export async function saveStoreToCloudKv(force = false): Promise<void> {
 
   pendingKvWritePromise = (async () => {
     try {
+      // Always merge latest remote orders/config/telemetry before writing so another Vercel instance's telemetry write never erases a queued PENDING order
+      const remote = await fetchStoreSnapshotFromCloudKv(kv).catch(() => null);
+      if (remote) {
+        mergeRemoteIntoLocalStore(remote);
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 3000);
       const res = await fetch(kv.url, {

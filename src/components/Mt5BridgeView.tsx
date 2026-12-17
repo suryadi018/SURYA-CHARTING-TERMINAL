@@ -678,7 +678,7 @@ export function Mt5BridgeView() {
           <div className="py-6 text-center text-xs text-slate-400">
             {mt5Telemetry.connected
               ? 'Tidak ada posisi aktif di MetaTrader 5 saat ini.'
-              : 'Menunggu data posisi live dari EA MT5 v1.03.'}
+              : 'Menunggu data posisi live dari EA MT5 v1.04.'}
           </div>
         )}
       </section>
@@ -690,10 +690,10 @@ export function Mt5BridgeView() {
             <Terminal className="w-4 h-4 text-amber-400" />
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-100">
-                Pasang Auto-Bridge v1.03 di MetaTrader 5 (500ms Ultra-Cepat)
+                Pasang Auto-Bridge v1.04 di MetaTrader 5 (500ms Ultra-Cepat)
               </h3>
               <p className="text-[11px] text-slate-400">
-                EA v1.03 mengeksekusi batch banyak order sekaligus dalam 500ms (&lt;2 detik) &amp; mengirim live posisi + floating P/L + equity ke web.
+                EA v1.04 mengeksekusi batch order dalam 500ms dengan auto-sesuaikan SL/TP &amp; filling mode broker, serta mengirim live posisi + floating P/L + equity ke web.
               </p>
             </div>
           </div>

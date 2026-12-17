@@ -58,6 +58,7 @@ import type {
   Mt5OrderCommand,
   Timeframe,
 } from '../src/types/terminal';
+import firebaseAppletConfig from '../firebase-applet-config.json';
 
 function computeLiveMt5Telemetry(ws: UserWorkspace): Mt5AccountTelemetry {
   const base = ws.mt5Telemetry || createDefaultMt5Telemetry();
@@ -169,15 +170,17 @@ function applyMt5TelemetryPayload(
   return { hasMetrics, metricsChanged };
 }
 
-let firebaseApiKey = '';
-try {
-  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  if (fs.existsSync(cfgPath)) {
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    firebaseApiKey = cfg?.apiKey || '';
+let firebaseApiKey = (firebaseAppletConfig as { apiKey?: string })?.apiKey || '';
+if (!firebaseApiKey) {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      firebaseApiKey = cfg?.apiKey || '';
+    }
+  } catch {
+    // Optional config lookup
   }
-} catch {
-  // Optional config lookup
 }
 
 const verifiedGoogleTokenCache = new Map<string, { uid: string; expiresAt: number }>();
@@ -727,7 +730,10 @@ export function createApiApp(): express.Express {
       req.path === '/orders' ||
       req.path === '/restore' ||
       req.path === '/bridge/ack';
-    await syncStoreFromCloudKv(forceSync);
+    await syncStoreFromCloudKv({
+      force: forceSync,
+      minIntervalMs: req.path === '/bridge/poll' ? 150 : undefined,
+    });
     next();
   });
 
@@ -883,7 +889,10 @@ export function createApiApp(): express.Express {
     try {
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
-      ws.mt5Config = createDefaultMt5Config();
+      ws.mt5Config = {
+        ...createDefaultMt5Config(),
+        updatedAt: new Date().toISOString(),
+      };
       ws.mt5Telemetry = createDefaultMt5Telemetry();
       clearMt5CredentialCache();
       await saveStoreAsync({ forceKv: true });

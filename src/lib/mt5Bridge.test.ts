@@ -9,7 +9,12 @@ import {
   resolveBrokerSymbol,
 } from '../../server/mt5';
 import { createApiApp } from '../../server/app';
-import { mergeMt5OrdersUnion } from '../../server/store';
+import {
+  markMt5BrowserActive,
+  mergeMt5OrdersUnion,
+  saveStoreToCloudKv,
+  syncStoreFromCloudKv,
+} from '../../server/store';
 import {
   deserializeMt5OrderFromCloud,
   sanitizeMt5BridgeForCloud,
@@ -51,6 +56,13 @@ test('generateMql5BridgeEa uses standalone OrderSend, WebRequest poll/ack, and n
   assert.match(code, /\/api\/mt5\/bridge\/poll/);
   assert.match(code, /\/api\/mt5\/bridge\/ack/);
   assert.match(code, /PostJson\("\/api\/mt5\/bridge\/poll",\s*BuildTelemetryJson\(\)/);
+  assert.match(code, /#property version\s+"1\.04"/);
+  assert.match(code, /NormalizeBrokerVolume/);
+  assert.match(code, /GetLiveOrderPrice/);
+  assert.match(code, /SymbolInfoTick/);
+  assert.match(code, /SYMBOL_TRADE_STOPS_LEVEL/);
+  assert.match(code, /SendOrderWithFillingRetry/);
+  assert.match(code, /TERMINAL_TRADE_ALLOWED/);
   assert.match(code, /OrderSend\(req,\s*res\)/);
   assert.match(code, /TRADE_ACTION_DEAL/);
   assert.match(code, /TRADE_ACTION_SLTP/);
@@ -194,6 +206,17 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     assert.equal('secretHash' in saveCfgJson.config, false);
     assert.ok(saveCfgJson.cloudVerifier?.keyHash && saveCfgJson.cloudVerifier.keyHash.length >= 64);
     assert.ok(saveCfgJson.cloudVerifier?.keySalt && saveCfgJson.cloudVerifier.keySalt.length >= 16);
+
+    // Drain any prior PENDING orders from shared local store so FIFO order assertions are deterministic
+    await fetch(`${baseUrl}/api/mt5/bridge/poll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MT5-Login': '99887766',
+        'X-MT5-Key': 'SuperKey9988',
+      },
+      body: '{}',
+    });
 
     // 2b. Unauthenticated restore is rejected with 401
     const guestRestoreRes = await fetch(`${baseUrl}/api/mt5/restore`, {
@@ -451,5 +474,88 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     assert.equal(delJson.config.hasKey, false);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('KV saveStoreToCloudKv merges remote PENDING orders instead of overwriting them', async () => {
+  const prevUrl = process.env.KV_REST_API_URL;
+  const prevToken = process.env.KV_REST_API_TOKEN;
+  let kvValue: string | null = null;
+
+  const kvServer = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += String(chunk);
+    });
+    req.on('end', () => {
+      const cmd = JSON.parse(body || '[]') as unknown[];
+      res.setHeader('Content-Type', 'application/json');
+      if (cmd[0] === 'GET') {
+        res.end(JSON.stringify({ result: kvValue }));
+        return;
+      }
+      if (cmd[0] === 'SET') {
+        kvValue = String(cmd[2] || '');
+        res.end(JSON.stringify({ result: 'OK' }));
+        return;
+      }
+      res.end(JSON.stringify({ result: null }));
+    });
+  });
+
+  await new Promise<void>((resolve) => kvServer.listen(0, '127.0.0.1', resolve));
+  const kvPort = (kvServer.address() as AddressInfo).port;
+  process.env.KV_REST_API_URL = `http://127.0.0.1:${kvPort}`;
+  process.env.KV_REST_API_TOKEN = 'test_kv_token';
+
+  try {
+    markMt5BrowserActive();
+    // Simulate Instance A having saved a newer PENDING order to remote KV while Instance B has stale orders
+    await saveStoreToCloudKv(true);
+    assert.ok(kvValue);
+    const remoteState = JSON.parse(kvValue) as {
+      workspaces: Record<string, { mt5Orders: Mt5OrderCommand[] }>;
+      mt5BrowserActiveAt?: number;
+    };
+    const injectedOrder: Mt5OrderCommand = {
+      id: 'mt5o_kv_race_test',
+      positionId: 'pos_kv_race',
+      mt5Login: '99887766',
+      action: 'OPEN',
+      symbol: 'XAUUSD',
+      side: 'LONG',
+      lotSize: 0.1,
+      entryPrice: 2650,
+      stopLoss: 2635,
+      takeProfit: 2680,
+      status: 'PENDING',
+      createdAt: '2026-12-17T11:00:00.000Z',
+      updatedAt: '2026-12-17T11:00:00.000Z',
+    };
+    remoteState.workspaces.uid_kv_race_test = {
+      ...(remoteState.workspaces.guest || { mt5Orders: [] }),
+      mt5Orders: [injectedOrder],
+    };
+    kvValue = JSON.stringify(remoteState);
+
+    // Instance B triggers forced save without calling sync first — must preserve injectedOrder
+    await saveStoreToCloudKv(true);
+    const afterWrite = JSON.parse(kvValue) as {
+      workspaces: Record<string, { mt5Orders: Mt5OrderCommand[] }>;
+    };
+    assert.ok(
+      afterWrite.workspaces.uid_kv_race_test.mt5Orders.some(
+        (o) => o.id === 'mt5o_kv_race_test' && o.status === 'PENDING'
+      )
+    );
+
+    // Also verify sync reads it cleanly
+    await syncStoreFromCloudKv({ force: true });
+  } finally {
+    if (prevUrl === undefined) delete process.env.KV_REST_API_URL;
+    else process.env.KV_REST_API_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.KV_REST_API_TOKEN;
+    else process.env.KV_REST_API_TOKEN = prevToken;
+    await new Promise<void>((resolve) => kvServer.close(() => resolve()));
   }
 });
