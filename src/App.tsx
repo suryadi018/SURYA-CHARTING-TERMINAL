@@ -292,6 +292,34 @@ function TerminalShell() {
           )}
 
           <div className={`flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0 ${appExpanded ? 'sm:justify-self-end' : ''}`}>
+            {mt5Active && mt5Telemetry.connected && mt5Telemetry.equity !== undefined && (
+              <button
+                type="button"
+                onClick={() => setNav('portfolio')}
+                title="Klik untuk lihat posisi & equity live MT5"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/35 text-[11px] font-mono tabular-nums text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>
+                  MT5 {mt5Telemetry.currency || '$'}{' '}
+                  {mt5Telemetry.equity.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+                {mt5Telemetry.floatingProfit !== undefined && (
+                  <span className={mt5Telemetry.floatingProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    ({mt5Telemetry.floatingProfit >= 0 ? '+' : '-'}
+                    {Math.abs(mt5Telemetry.floatingProfit).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                    )
+                  </span>
+                )}
+              </button>
+            )}
+
             <span
               className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap ${
                 wsConnected ? 'text-emerald-400' : 'text-amber-400'

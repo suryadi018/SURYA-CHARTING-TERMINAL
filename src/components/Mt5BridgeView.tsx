@@ -20,7 +20,7 @@ import { formatDateInZone } from '../lib/analytics';
 import { getInstrument } from '../lib/instruments';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
-import type { Mt5OrderCommand } from '../types/terminal';
+import type { Mt5LivePosition, Mt5OrderCommand } from '../types/terminal';
 
 function getOrderStatusStyle(status: Mt5OrderCommand['status']): string {
   switch (status) {
@@ -42,10 +42,13 @@ export function Mt5BridgeView() {
     mt5Orders,
     saveMt5Config,
     disconnectMt5,
+    dispatchMt5Order,
     refreshMt5Status,
     timezone,
     apiFetch,
   } = useTerminal();
+
+  const [closingTicket, setClosingTicket] = useState<number | null>(null);
 
   const [mt5Login, setMt5Login] = useState(mt5Config.mt5Login || '');
   const [mt5Key, setMt5Key] = useState('');
@@ -200,6 +203,27 @@ export function Mt5BridgeView() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleCloseLivePosition = async (mp: Mt5LivePosition) => {
+    setClosingTicket(mp.ticket);
+    try {
+      const commentPosId =
+        mp.comment && mp.comment.startsWith('SBT:') ? mp.comment.slice(4) : `mt5t_${mp.ticket}`;
+      await dispatchMt5Order({
+        positionId: commentPosId,
+        action: 'CLOSE',
+        symbol: mp.symbol,
+        side: mp.side,
+        lotSize: mp.volume,
+        entryPrice: mp.currentPrice || mp.openPrice,
+        stopLoss: mp.stopLoss,
+        takeProfit: mp.takeProfit,
+        mt5Ticket: mp.ticket,
+      });
+    } finally {
+      setClosingTicket(null);
+    }
   };
 
   const isConfigured = Boolean(mt5Config.mt5Login && mt5Config.hasKey);
@@ -522,35 +546,57 @@ export function Mt5BridgeView() {
                 <div className="font-sans text-[10px] text-slate-400">Balance MT5</div>
                 <div className="text-sm font-bold text-slate-100 mt-0.5">
                   {mt5Telemetry.balance !== undefined
-                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.balance.toLocaleString()}`
+                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                     : '—'}
                 </div>
               </div>
 
               <div className="bg-[#090E18] border border-slate-800/80 rounded p-2.5">
-                <div className="font-sans text-[10px] text-slate-400">Equity MT5</div>
+                <div className="flex items-center justify-between gap-1 font-sans text-[10px] text-slate-400">
+                  <span>Equity MT5</span>
+                  {mt5Telemetry.connected && (
+                    <span className="font-mono text-[9px] text-emerald-400">1s LIVE</span>
+                  )}
+                </div>
                 <div className="text-sm font-bold text-emerald-400 mt-0.5">
                   {mt5Telemetry.equity !== undefined
-                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.equity.toLocaleString()}`
+                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                     : '—'}
                 </div>
               </div>
 
               <div className="bg-[#090E18] border border-slate-800/80 rounded p-2.5">
-                <div className="font-sans text-[10px] text-slate-400">Free Margin</div>
-                <div className="text-xs font-semibold text-slate-200 mt-0.5">
+                <div className="font-sans text-[10px] text-slate-400">Floating P/L</div>
+                <div
+                  className={`text-xs font-bold mt-0.5 ${
+                    (mt5Telemetry.floatingProfit ?? 0) > 0
+                      ? 'text-emerald-400'
+                      : (mt5Telemetry.floatingProfit ?? 0) < 0
+                      ? 'text-rose-400'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {mt5Telemetry.floatingProfit !== undefined
+                    ? `${mt5Telemetry.floatingProfit > 0 ? '+' : mt5Telemetry.floatingProfit < 0 ? '-' : ''}${mt5Telemetry.currency || '$'} ${Math.abs(mt5Telemetry.floatingProfit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : '—'}
+                </div>
+                <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+                  Margin Free:{' '}
                   {mt5Telemetry.marginFree !== undefined
-                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.marginFree.toLocaleString()}`
+                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.marginFree.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                     : '—'}
                 </div>
               </div>
 
               <div className="bg-[#090E18] border border-slate-800/80 rounded p-2.5">
-                <div className="font-sans text-[10px] text-slate-400">Posisi Aktif MT5</div>
+                <div className="font-sans text-[10px] text-slate-400">Posisi &amp; Margin Level</div>
                 <div className="text-xs font-semibold text-amber-400 mt-0.5">
                   {mt5Telemetry.openPositionsCount !== undefined
                     ? `${mt5Telemetry.openPositionsCount} Open`
                     : '—'}
+                  {mt5Telemetry.marginLevel && mt5Telemetry.marginLevel > 0
+                    ? ` · ${mt5Telemetry.marginLevel.toFixed(1)}%`
+                    : ''}
                 </div>
               </div>
             </div>
@@ -567,6 +613,76 @@ export function Mt5BridgeView() {
         </div>
       </div>
 
+      {/* Live MT5 Open Positions Mirror */}
+      <section className="bg-[#0D131F] border border-slate-800/90 rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-800 bg-[#090E18] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-100">
+              Posisi Terbuka MT5 Live ({mt5Telemetry.positions?.length || 0})
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Cerminan langsung posisi aktif, harga live, dan floating profit dari MetaTrader 5 Anda.
+            </p>
+          </div>
+        </div>
+        {mt5Telemetry.positions && mt5Telemetry.positions.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#090E18] text-slate-400 border-b border-slate-800 text-left">
+                  <th className="py-2 px-3 font-medium">Ticket</th>
+                  <th className="py-2 px-3 font-medium">Symbol</th>
+                  <th className="py-2 px-3 font-medium">Side</th>
+                  <th className="py-2 px-3 font-medium text-right">Lots</th>
+                  <th className="py-2 px-3 font-medium text-right">Open</th>
+                  <th className="py-2 px-3 font-medium text-right">Live Price</th>
+                  <th className="py-2 px-3 font-medium text-right">SL / TP</th>
+                  <th className="py-2 px-3 font-medium text-right">Profit</th>
+                  <th className="py-2 px-3 font-medium text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 font-mono tabular-nums">
+                {mt5Telemetry.positions.map((mp) => (
+                  <tr key={mp.ticket} className="hover:bg-[#131B2B]/50">
+                    <td className="py-2 px-3 text-amber-300">#{mp.ticket}</td>
+                    <td className="py-2 px-3 font-bold text-slate-100">{mp.symbol}</td>
+                    <td className={`py-2 px-3 font-semibold ${mp.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {mp.side === 'LONG' ? 'BUY' : 'SELL'}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-200">{mp.volume.toFixed(2)}</td>
+                    <td className="py-2 px-3 text-right text-slate-200">{mp.openPrice}</td>
+                    <td className="py-2 px-3 text-right text-cyan-300">{mp.currentPrice}</td>
+                    <td className="py-2 px-3 text-right text-slate-400">
+                      {mp.stopLoss || '—'} / {mp.takeProfit || '—'}
+                    </td>
+                    <td className={`py-2 px-3 text-right font-bold ${mp.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {mp.profit > 0 ? '+' : mp.profit < 0 ? '-' : ''}
+                      {mt5Telemetry.currency || '$'} {Math.abs(mp.profit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2 px-3 text-right">
+                      <button
+                        type="button"
+                        disabled={closingTicket === mp.ticket}
+                        onClick={() => void handleCloseLivePosition(mp)}
+                        className="px-2 py-1 text-[11px] font-sans bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 rounded disabled:opacity-50"
+                      >
+                        {closingTicket === mp.ticket ? 'Menutup...' : 'Close MT5'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="py-6 text-center text-xs text-slate-400">
+            {mt5Telemetry.connected
+              ? 'Tidak ada posisi aktif di MetaTrader 5 saat ini.'
+              : 'Menunggu data posisi live dari EA MT5 v1.03.'}
+          </div>
+        )}
+      </section>
+
       {/* 3-Step MT5 EA Setup Guide */}
       <section className="bg-[#0D131F] border border-slate-800/90 rounded-lg p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -574,10 +690,10 @@ export function Mt5BridgeView() {
             <Terminal className="w-4 h-4 text-amber-400" />
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-100">
-                Pasang Auto-Bridge di MetaTrader 5 (3 Langkah Cepat)
+                Pasang Auto-Bridge v1.03 di MetaTrader 5 (500ms Ultra-Cepat)
               </h3>
               <p className="text-[11px] text-slate-400">
-                Karena MetaTrader 5 memakai protokol terenkripsi lokal, pasang 1 file EA ini di MT5 Anda agar web &amp; MT5 tersinkronisasi 1 detik.
+                EA v1.03 mengeksekusi batch banyak order sekaligus dalam 500ms (&lt;2 detik) &amp; mengirim live posisi + floating P/L + equity ke web.
               </p>
             </div>
           </div>

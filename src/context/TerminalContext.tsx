@@ -173,6 +173,7 @@ interface TerminalContextValue {
     entryPrice: number;
     stopLoss: number;
     takeProfit: number;
+    mt5Ticket?: number;
   }) => Promise<Mt5OrderCommand | null>;
 
   apiFetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -1246,7 +1247,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }
   }, [apiFetch]);
 
+  const mt5RefreshInFlightRef = useRef(false);
+
   const refreshMt5Status = useCallback(async () => {
+    if (mt5RefreshInFlightRef.current) return;
+    mt5RefreshInFlightRef.current = true;
     try {
       const res = await apiFetch('/api/mt5/config');
       if (!res.ok) return;
@@ -1310,6 +1315,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       // ignore transient MT5 poll errors
+    } finally {
+      mt5RefreshInFlightRef.current = false;
     }
   }, [apiFetch, restoreMt5OnServerFromCloud]);
 
@@ -1318,13 +1325,27 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   }, [refreshMt5Status, authToken]);
 
   const hasPendingMt5Orders = mt5Orders.some((o) => o.status === 'PENDING' || o.status === 'SENT');
+  const shouldLivePollMt5 = Boolean(
+    nav === 'mt5' || hasPendingMt5Orders || (mt5Config.enabled && mt5Config.hasKey)
+  );
   useEffect(() => {
-    if (nav !== 'mt5' && !hasPendingMt5Orders) return;
-    const t = setInterval(() => {
+    if (!shouldLivePollMt5) return;
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refreshMt5Status();
-    }, 2500);
-    return () => clearInterval(t);
-  }, [nav, hasPendingMt5Orders, refreshMt5Status]);
+    };
+    const t = setInterval(tick, 750);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshMt5Status();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [shouldLivePollMt5, refreshMt5Status]);
 
   const saveMt5Config = useCallback(
     async (payload: {
@@ -1404,6 +1425,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       entryPrice: number;
       stopLoss: number;
       takeProfit: number;
+      mt5Ticket?: number;
     }): Promise<Mt5OrderCommand | null> => {
       if (!mt5ConfigRef.current.enabled || !mt5ConfigRef.current.hasKey) {
         return null;
@@ -1446,9 +1468,19 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         read: false,
       };
       setNotifications((prev) => [notif, ...prev].slice(0, 100));
+
+      if (typeof window !== 'undefined' && order.status !== 'EXECUTED') {
+        window.setTimeout(() => {
+          void refreshMt5Status();
+        }, 450);
+        window.setTimeout(() => {
+          void refreshMt5Status();
+        }, 1050);
+      }
+
       return order;
     },
-    [apiFetch, restoreMt5OnServerFromCloud]
+    [apiFetch, refreshMt5Status, restoreMt5OnServerFromCloud]
   );
 
   const savePositions = useCallback(
@@ -1457,12 +1489,12 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       positionsRef.current = next;
       setPositions(next);
 
-      const created = next.find((n) => !prev.some((p) => p.id === n.id));
-      const closed = next.find((n) => {
+      const createdList = next.filter((n) => !prev.some((p) => p.id === n.id));
+      const closedList = next.filter((n) => {
         const old = prev.find((p) => p.id === n.id);
         return old && old.status === 'OPEN' && n.status === 'CLOSED';
       });
-      const editedSlTp = next.find((n) => {
+      const editedList = next.filter((n) => {
         const old = prev.find((p) => p.id === n.id);
         return (
           old &&
@@ -1471,14 +1503,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           (old.stopLoss !== n.stopLoss || old.takeProfit !== n.takeProfit || old.lotSize !== n.lotSize)
         );
       });
-      if (created) {
+
+      const mt5Enabled = Boolean(mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey);
+
+      for (const created of createdList) {
         logActivity({
           category: 'ENTRY',
           action: `Entry ${created.side} ${created.symbol}`,
           detail: `${created.lotSize} lot @ ${created.entryPrice} (SL ${created.stopLoss} · TP ${created.takeProfit})`,
           symbol: created.symbol,
         });
-        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+        if (mt5Enabled) {
           void dispatchMt5Order({
             positionId: created.id,
             action: 'OPEN',
@@ -1490,7 +1525,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             takeProfit: created.takeProfit,
           });
         }
-      } else if (closed) {
+      }
+
+      for (const closed of closedList) {
         const realized = calculatePositionPnL(closed, closed.closePrice ?? closed.entryPrice);
         const sign = realized >= 0 ? '+' : '-';
         logActivity({
@@ -1499,7 +1536,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           detail: `Ditutup @ ${closed.closePrice ?? closed.entryPrice} (${sign}$${Math.abs(realized).toLocaleString()})`,
           symbol: closed.symbol,
         });
-        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+        if (mt5Enabled) {
           void dispatchMt5Order({
             positionId: closed.id,
             action: 'CLOSE',
@@ -1511,14 +1548,16 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             takeProfit: closed.takeProfit,
           });
         }
-      } else if (editedSlTp) {
+      }
+
+      for (const editedSlTp of editedList) {
         logActivity({
           category: 'ENTRY',
           action: `Atur SL/TP ${editedSlTp.symbol}`,
           detail: `${editedSlTp.lotSize} lot · SL ${editedSlTp.stopLoss} · TP ${editedSlTp.takeProfit}`,
           symbol: editedSlTp.symbol,
         });
-        if (mt5ConfigRef.current.enabled && mt5ConfigRef.current.hasKey) {
+        if (mt5Enabled) {
           void dispatchMt5Order({
             positionId: editedSlTp.id,
             action: 'MODIFY_SLTP',

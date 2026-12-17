@@ -469,6 +469,21 @@ export interface Mt5BridgeConfig {
   metaApiAccountId?: string;
 }
 
+export interface Mt5LivePosition {
+  ticket: number;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  volume: number;
+  openPrice: number;
+  currentPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  profit: number;
+  swap?: number;
+  openedAt?: string;
+  comment?: string;
+}
+
 export interface Mt5AccountTelemetry {
   connected: boolean;
   lastHeartbeatAt: string | null;
@@ -477,8 +492,12 @@ export interface Mt5AccountTelemetry {
   currency?: string;
   balance?: number;
   equity?: number;
+  floatingProfit?: number;
+  margin?: number;
   marginFree?: number;
+  marginLevel?: number;
   openPositionsCount?: number;
+  positions?: Mt5LivePosition[];
   terminalVersion?: string;
   metaApiConfigured?: boolean;
 }

@@ -39,7 +39,7 @@ export function generateMql5BridgeEa(options: {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.01"
+#property version   "1.03"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -47,14 +47,18 @@ input string InpMt5Key        = ""; // Masukkan Kata Kunci MT5 yang sama dengan 
 input string InpSymbolSuffix  = "${suffix}";
 input long   InpMagicNumber   = ${magic};
 input int    InpSlippagePts   = ${slippage};
-input int    InpPollSec       = 1;
+input int    InpPollMs        = 500; // Interval polling super cepat (ms)
 
 datetime g_lastHeartbeat = 0;
+int      g_pollMs        = 500;
+bool     g_isPolling     = false;
 
 string EscapeJson(string s)
 {
    StringReplace(s, "\\\\", "\\\\\\\\");
    StringReplace(s, "\\"", "\\\\\\"");
+   StringReplace(s, "\\r", " ");
+   StringReplace(s, "\\n", " ");
    return s;
 }
 
@@ -73,7 +77,7 @@ string ExtractJsonString(const string &json, const string key)
       while(endPos < len)
       {
          ushort ch = StringGetCharacter(json, endPos);
-         if(ch == ',' || ch == '}' || ch == ' ') break;
+         if(ch == ',' || ch == '}' || ch == ']' || ch == ' ') break;
          endPos++;
       }
       return StringSubstr(json, i, endPos - i);
@@ -137,13 +141,21 @@ ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
 {
    string expectedComment = "SBT:" + positionId;
    int total = PositionsTotal();
+   // First pass: exact SBT positionId tag match
    for(int i = total - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
-      string cmt = PositionGetString(POSITION_COMMENT);
+      if(PositionGetString(POSITION_COMMENT) == expectedComment)
+         return ticket;
+   }
+   // Second pass fallback: matching MagicNumber + symbol
+   for(int i = total - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
       long magic = PositionGetInteger(POSITION_MAGIC);
-      if(cmt == expectedComment || (magic == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == brokerSymbol))
+      if(magic == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == brokerSymbol)
          return ticket;
    }
    return 0;
@@ -164,7 +176,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 5000, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 2500, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();
@@ -175,21 +187,78 @@ bool PostJson(const string path, const string payload, string &responseText)
    return true;
 }
 
-void SendHeartbeat()
+string BuildOpenPositionsJson()
 {
-   string payload = StringFormat(
-      "{\\"brokerServer\\":\\"%s\\",\\"accountName\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"marginFree\\":%.2f,\\"openPositionsCount\\":%d,\\"terminalVersion\\":\\"%d\\"}",
+   int total = PositionsTotal();
+   int cap = MathMin(total, 40);
+   string arr = "[";
+   int written = 0;
+
+   for(int i = 0; i < cap; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      string posSym  = PositionGetString(POSITION_SYMBOL);
+      long   posType = PositionGetInteger(POSITION_TYPE);
+      double vol     = PositionGetDouble(POSITION_VOLUME);
+      double openPx  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curPx   = PositionGetDouble(POSITION_PRICE_CURRENT);
+      double sl      = PositionGetDouble(POSITION_SL);
+      double tp      = PositionGetDouble(POSITION_TP);
+      double profit  = PositionGetDouble(POSITION_PROFIT);
+      double swap    = PositionGetDouble(POSITION_SWAP);
+      string opened  = TimeToString((datetime)PositionGetInteger(POSITION_TIME), TIME_DATE|TIME_SECONDS);
+      string cmt     = PositionGetString(POSITION_COMMENT);
+      int    digits  = (int)SymbolInfoInteger(posSym, SYMBOL_DIGITS);
+      if(digits < 0 || digits > 8) digits = 5;
+
+      if(written > 0) arr += ",";
+      arr += StringFormat(
+         "{\\"ticket\\":%I64u,\\"symbol\\":\\"%s\\",\\"side\\":\\"%s\\",\\"volume\\":%.2f,\\"openPrice\\":%s,\\"currentPrice\\":%s,\\"stopLoss\\":%s,\\"takeProfit\\":%s,\\"profit\\":%.2f,\\"swap\\":%.2f,\\"openedAt\\":\\"%s\\",\\"comment\\":\\"%s\\"}",
+         ticket,
+         EscapeJson(posSym),
+         (posType == POSITION_TYPE_BUY) ? "LONG" : "SHORT",
+         vol,
+         DoubleToString(openPx, digits),
+         DoubleToString(curPx, digits),
+         DoubleToString(sl, digits),
+         DoubleToString(tp, digits),
+         profit,
+         swap,
+         EscapeJson(opened),
+         EscapeJson(cmt)
+      );
+      written++;
+   }
+
+   arr += "]";
+   return arr;
+}
+
+string BuildTelemetryJson()
+{
+   string positionsJson = BuildOpenPositionsJson();
+   return StringFormat(
+      "{\\"brokerServer\\":\\"%s\\",\\"accountName\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"floatingProfit\\":%.2f,\\"margin\\":%.2f,\\"marginFree\\":%.2f,\\"marginLevel\\":%.2f,\\"openPositionsCount\\":%d,\\"terminalVersion\\":\\"%d\\",\\"positions\\":%s}",
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
       EscapeJson(AccountInfoString(ACCOUNT_NAME)),
       EscapeJson(AccountInfoString(ACCOUNT_CURRENCY)),
       AccountInfoDouble(ACCOUNT_BALANCE),
       AccountInfoDouble(ACCOUNT_EQUITY),
+      AccountInfoDouble(ACCOUNT_PROFIT),
+      AccountInfoDouble(ACCOUNT_MARGIN),
       AccountInfoDouble(ACCOUNT_MARGIN_FREE),
+      AccountInfoDouble(ACCOUNT_MARGIN_LEVEL),
       PositionsTotal(),
-      TerminalInfoInteger(TERMINAL_BUILD)
+      TerminalInfoInteger(TERMINAL_BUILD),
+      positionsJson
    );
+}
+
+void SendHeartbeat()
+{
    string resp = "";
-   PostJson("/api/mt5/bridge/heartbeat", payload, resp);
+   PostJson("/api/mt5/bridge/heartbeat", BuildTelemetryJson(), resp);
 }
 
 void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string msg)
@@ -206,18 +275,17 @@ void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string ms
    PostJson("/api/mt5/bridge/ack", payload, resp);
 }
 
-void ProcessPollResponse(const string &resp)
+void ExecuteSingleOrderJson(const string &orderJson)
 {
-   if(!ExtractJsonBool(resp, "hasOrder")) return;
-
-   string orderId    = ExtractJsonString(resp, "id");
-   string positionId = ExtractJsonString(resp, "positionId");
-   string action     = ExtractJsonString(resp, "action");
-   string rawSym     = ExtractJsonString(resp, "symbol");
-   string side       = ExtractJsonString(resp, "side");
-   double lots       = ExtractJsonDouble(resp, "lotSize");
-   double sl         = ExtractJsonDouble(resp, "stopLoss");
-   double tp         = ExtractJsonDouble(resp, "takeProfit");
+   string orderId    = ExtractJsonString(orderJson, "id");
+   string positionId = ExtractJsonString(orderJson, "positionId");
+   string action     = ExtractJsonString(orderJson, "action");
+   string rawSym     = ExtractJsonString(orderJson, "symbol");
+   string side       = ExtractJsonString(orderJson, "side");
+   double lots       = ExtractJsonDouble(orderJson, "lotSize");
+   double sl         = ExtractJsonDouble(orderJson, "stopLoss");
+   double tp         = ExtractJsonDouble(orderJson, "takeProfit");
+   ulong  reqTicket  = (ulong)StringToInteger(ExtractJsonString(orderJson, "mt5Ticket"));
 
    if(orderId == "" || rawSym == "") return;
 
@@ -245,12 +313,13 @@ void ProcessPollResponse(const string &resp)
       req.tp           = normTp;
       req.deviation    = (ulong)InpSlippagePts;
       req.magic        = (ulong)InpMagicNumber;
-      req.comment      = "SBT:" + positionId;
+      req.comment      = StringSubstr("SBT:" + positionId, 0, 31);
       req.type_filling = ResolveFillingMode(sym);
 
       bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
-      ulong dealTicket = res.order > 0 ? res.order : res.deal;
-      double execPrice = res.price;
+      ulong dealTicket = sent ? FindOpenTicketByTag(positionId, sym) : 0;
+      if(dealTicket == 0) dealTicket = (res.order > 0 ? res.order : res.deal);
+      double execPrice = res.price > 0 ? res.price : req.price;
       string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
       AckOrder(orderId, sent, dealTicket, execPrice, msg);
       return;
@@ -258,7 +327,7 @@ void ProcessPollResponse(const string &resp)
 
    if(action == "MODIFY_SLTP")
    {
-      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      ulong posTicket = (reqTicket > 0 && PositionSelectByTicket(reqTicket)) ? reqTicket : FindOpenTicketByTag(positionId, sym);
       if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for modify");
@@ -269,11 +338,15 @@ void ProcessPollResponse(const string &resp)
       ZeroMemory(req);
       ZeroMemory(res);
 
+      string posSym = PositionGetString(POSITION_SYMBOL);
+      int posDigits = (int)SymbolInfoInteger(posSym, SYMBOL_DIGITS);
+      if(posDigits <= 0) posDigits = digits;
+
       req.action   = TRADE_ACTION_SLTP;
       req.position = posTicket;
-      req.symbol   = PositionGetString(POSITION_SYMBOL);
-      req.sl       = normSl;
-      req.tp       = normTp;
+      req.symbol   = posSym;
+      req.sl       = sl > 0 ? NormalizeDouble(sl, posDigits) : 0.0;
+      req.tp       = tp > 0 ? NormalizeDouble(tp, posDigits) : 0.0;
       req.magic    = (ulong)InpMagicNumber;
 
       bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
@@ -284,7 +357,7 @@ void ProcessPollResponse(const string &resp)
 
    if(action == "CLOSE")
    {
-      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      ulong posTicket = (reqTicket > 0 && PositionSelectByTicket(reqTicket)) ? reqTicket : FindOpenTicketByTag(positionId, sym);
       if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for close");
@@ -310,9 +383,80 @@ void ProcessPollResponse(const string &resp)
       req.type_filling = ResolveFillingMode(posSym);
 
       bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
-      double closePx = res.price;
+      double closePx = res.price > 0 ? res.price : req.price;
       string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, closePx, msg);
+   }
+}
+
+void ProcessPollResponse(const string &resp)
+{
+   int srvPollMs = (int)ExtractJsonDouble(resp, "pollIntervalMs");
+   if(srvPollMs >= 250 && srvPollMs <= 10000 && srvPollMs != g_pollMs)
+   {
+      g_pollMs = srvPollMs;
+      EventSetMillisecondTimer(g_pollMs);
+   }
+
+   if(!ExtractJsonBool(resp, "hasOrder")) return;
+
+   int executedCount = 0;
+   int arrPos = StringFind(resp, "\\"orders\\":[");
+   if(arrPos >= 0)
+   {
+      int i = arrPos + StringLen("\\"orders\\":[");
+      int len = StringLen(resp);
+      bool inStr = false;
+      bool esc = false;
+      int objStart = -1;
+      int depth = 0;
+
+      while(i < len)
+      {
+         ushort ch = StringGetCharacter(resp, i);
+         if(inStr)
+         {
+            if(esc) esc = false;
+            else if(ch == '\\\\') esc = true;
+            else if(ch == '"') inStr = false;
+         }
+         else
+         {
+            if(ch == '"') inStr = true;
+            else if(ch == '{')
+            {
+               if(depth == 0) objStart = i;
+               depth++;
+            }
+            else if(ch == '}')
+            {
+               depth--;
+               if(depth == 0 && objStart >= 0)
+               {
+                  string objJson = StringSubstr(resp, objStart, i - objStart + 1);
+                  ExecuteSingleOrderJson(objJson);
+                  executedCount++;
+                  objStart = -1;
+               }
+            }
+            else if(ch == ']' && depth == 0)
+            {
+               break;
+            }
+         }
+         i++;
+      }
+   }
+
+   if(executedCount == 0)
+   {
+      ExecuteSingleOrderJson(resp);
+      executedCount = 1;
+   }
+
+   if(executedCount > 0)
+   {
+      SendHeartbeat();
    }
 }
 
@@ -329,9 +473,10 @@ int OnInit()
       Alert("SBT_MT5_AutoBridge: Account login aktif (" + currentLogin + ") tidak cocok dengan InpMt5Login (" + InpMt5Login + ").");
       return(INIT_PARAMETERS_INCORRECT);
    }
-   EventSetTimer(MathMax(1, InpPollSec));
+   g_pollMs = MathMax(250, MathMin(10000, InpPollMs));
+   EventSetMillisecondTimer(g_pollMs);
    SendHeartbeat();
-   Print("[SBT Bridge] Active & polling ", InpBridgeBaseUrl);
+   PrintFormat("[SBT Bridge v1.03] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
    return(INIT_SUCCEEDED);
 }
 
@@ -342,16 +487,15 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
-   if(TimeCurrent() - g_lastHeartbeat >= 10)
+   if(g_isPolling) return;
+   g_isPolling = true;
+   string pollResp = "";
+   if(PostJson("/api/mt5/bridge/poll", BuildTelemetryJson(), pollResp))
    {
       g_lastHeartbeat = TimeCurrent();
-      SendHeartbeat();
-   }
-   string pollResp = "";
-   if(PostJson("/api/mt5/bridge/poll", "{}", pollResp))
-   {
       ProcessPollResponse(pollResp);
    }
+   g_isPolling = false;
 }
 `;
 }

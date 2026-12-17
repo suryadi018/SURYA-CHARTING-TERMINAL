@@ -9,6 +9,7 @@ import {
   resolveBrokerSymbol,
 } from '../../server/mt5';
 import { createApiApp } from '../../server/app';
+import { mergeMt5OrdersUnion } from '../../server/store';
 import {
   deserializeMt5OrderFromCloud,
   sanitizeMt5BridgeForCloud,
@@ -44,11 +45,53 @@ test('generateMql5BridgeEa uses standalone OrderSend, WebRequest poll/ack, and n
   assert.match(code, /InpBridgeBaseUrl = "https:\/\/example\.run\.app"/);
   assert.match(code, /InpMt5Login\s*= "88990011"/);
   assert.match(code, /InpMt5Key\s*= ""/);
+  assert.match(code, /EventSetMillisecondTimer/);
+  assert.match(code, /BuildOpenPositionsJson/);
+  assert.match(code, /ExecuteSingleOrderJson/);
   assert.match(code, /\/api\/mt5\/bridge\/poll/);
   assert.match(code, /\/api\/mt5\/bridge\/ack/);
+  assert.match(code, /PostJson\("\/api\/mt5\/bridge\/poll",\s*BuildTelemetryJson\(\)/);
   assert.match(code, /OrderSend\(req,\s*res\)/);
   assert.match(code, /TRADE_ACTION_DEAL/);
   assert.match(code, /TRADE_ACTION_SLTP/);
+});
+
+test('mergeMt5OrdersUnion preserves concurrent orders from both instances without overwriting', () => {
+  const ord1Pending: Mt5OrderCommand = {
+    id: 'mt5o_1',
+    positionId: 'pos_1',
+    mt5Login: '88990011',
+    action: 'OPEN',
+    symbol: 'XAUUSD',
+    side: 'LONG',
+    lotSize: 0.1,
+    entryPrice: 2650,
+    stopLoss: 2640,
+    takeProfit: 2670,
+    status: 'PENDING',
+    createdAt: '2026-05-01T10:00:01.000Z',
+    updatedAt: '2026-05-01T10:00:01.000Z',
+  };
+  const ord1Executed: Mt5OrderCommand = {
+    ...ord1Pending,
+    status: 'EXECUTED',
+    mt5Ticket: 551122,
+    updatedAt: '2026-05-01T10:00:02.000Z',
+  };
+  const ord2Concurrent: Mt5OrderCommand = {
+    ...ord1Pending,
+    id: 'mt5o_2',
+    positionId: 'pos_2',
+    side: 'SHORT',
+    createdAt: '2026-05-01T10:00:01.500Z',
+    updatedAt: '2026-05-01T10:00:01.500Z',
+  };
+
+  const merged = mergeMt5OrdersUnion([ord1Pending, ord2Concurrent], [ord1Executed]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((o) => o.id === 'mt5o_1')?.status, 'EXECUTED');
+  assert.equal(merged.find((o) => o.id === 'mt5o_1')?.mt5Ticket, 551122);
+  assert.equal(merged.find((o) => o.id === 'mt5o_2')?.status, 'PENDING');
 });
 
 test('Cloud sanitization strips MT5 secrets and round-trips Mt5OrderCommand', () => {
@@ -197,7 +240,7 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     });
     assert.equal(unauthPoll.status, 401);
 
-    // 5. Bridge poll with valid credentials receives order + suffix
+    // 5. Bridge poll with valid credentials receives order + suffix AND updates 1s telemetry
     const authPoll = await fetch(`${baseUrl}/api/mt5/bridge/poll`, {
       method: 'POST',
       headers: {
@@ -205,7 +248,14 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
         'X-MT5-Login': '99887766',
         'X-MT5-Key': 'SuperKey9988',
       },
-      body: '{}',
+      body: JSON.stringify({
+        brokerServer: 'Exness-MT5Real7',
+        currency: 'IDR',
+        balance: 25000000,
+        equity: 25450123.45,
+        marginFree: 24900000,
+        openPositionsCount: 1,
+      }),
     });
     assert.equal(authPoll.status, 200);
     const pollJson = (await authPoll.json()) as {
@@ -218,6 +268,14 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     assert.equal(pollJson.id, queueJson.order.id);
     assert.equal(pollJson.symbol, 'XAUUSDm');
     assert.equal(pollJson.action, 'OPEN');
+
+    const cfgAfterPoll = await fetch(`${baseUrl}/api/mt5/config`);
+    const cfgAfterPollJson = (await cfgAfterPoll.json()) as {
+      telemetry: { equity: number; balance: number; currency: string };
+    };
+    assert.equal(cfgAfterPollJson.telemetry.equity, 25450123.45);
+    assert.equal(cfgAfterPollJson.telemetry.balance, 25000000);
+    assert.equal(cfgAfterPollJson.telemetry.currency, 'IDR');
 
     // 6. Bridge heartbeat + ack
     const hbRes = await fetch(`${baseUrl}/api/mt5/bridge/heartbeat`, {
@@ -279,7 +337,113 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     const eaDevNormalizedJson = (await eaDevNormalizedRes.json()) as { originUrl: string };
     assert.equal(eaDevNormalizedJson.originUrl, 'https://ais-pre-demo-123.asia-east1.run.app');
 
-    // 8. Disconnect cleans up
+    // 8. Batch double-entry dispatch, live positions mirror, SENT auto-reconcile & mt5Ticket close
+    const [qBatch1, qBatch2] = await Promise.all([
+      fetch(`${baseUrl}/api/mt5/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionId: 'pos_batch_1',
+          action: 'OPEN',
+          symbol: 'EURUSD',
+          side: 'LONG',
+          lotSize: 0.05,
+          entryPrice: 1.085,
+          stopLoss: 1.08,
+          takeProfit: 1.095,
+        }),
+      }),
+      fetch(`${baseUrl}/api/mt5/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionId: 'pos_batch_2',
+          action: 'OPEN',
+          symbol: 'XAUUSD',
+          side: 'SHORT',
+          lotSize: 0.1,
+          entryPrice: 2660,
+          stopLoss: 2675,
+          takeProfit: 2630,
+        }),
+      }),
+    ]);
+    assert.equal(qBatch1.status, 201);
+    assert.equal(qBatch2.status, 201);
+
+    const batchPollRes = await fetch(`${baseUrl}/api/mt5/bridge/poll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MT5-Login': '99887766',
+        'X-MT5-Key': 'SuperKey9988',
+      },
+      body: JSON.stringify({
+        brokerServer: 'Exness-MT5Real7',
+        currency: 'USD',
+        balance: 15000,
+        equity: 15240.5,
+        floatingProfit: 240.5,
+        margin: 450,
+        marginFree: 14790.5,
+        marginLevel: 3386.78,
+        openPositionsCount: 1,
+        positions: [
+          {
+            ticket: 88112233,
+            symbol: 'EURUSDm',
+            side: 'LONG',
+            volume: 0.05,
+            openPrice: 1.0851,
+            currentPrice: 1.0899,
+            stopLoss: 1.08,
+            takeProfit: 1.095,
+            profit: 24.0,
+            swap: 0,
+            openedAt: '2026.12.17 02:50:00',
+            comment: 'SBT:pos_already_in_mt5',
+          },
+        ],
+      }),
+    });
+    assert.equal(batchPollRes.status, 200);
+    const batchPollJson = (await batchPollRes.json()) as {
+      hasOrder: boolean;
+      pollIntervalMs: number;
+      orders: { id: string; symbol: string }[];
+    };
+    assert.equal(batchPollJson.hasOrder, true);
+    assert.equal(batchPollJson.pollIntervalMs, 500);
+    assert.equal(batchPollJson.orders.length, 2);
+
+    const closeDirectRes = await fetch(`${baseUrl}/api/mt5/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        positionId: 'mt5t_88112233',
+        mt5Ticket: 88112233,
+        action: 'CLOSE',
+        symbol: 'EURUSD',
+        side: 'LONG',
+        lotSize: 0.05,
+        entryPrice: 1.0899,
+        stopLoss: 0,
+        takeProfit: 0,
+      }),
+    });
+    assert.equal(closeDirectRes.status, 201);
+    const closeDirectJson = (await closeDirectRes.json()) as { order: Mt5OrderCommand };
+    assert.equal(closeDirectJson.order.mt5Ticket, 88112233);
+
+    const cfgLivePosRes = await fetch(`${baseUrl}/api/mt5/config`);
+    const cfgLivePosJson = (await cfgLivePosRes.json()) as {
+      telemetry: { floatingProfit: number; positions: { ticket: number; profit: number }[] };
+    };
+    assert.equal(cfgLivePosJson.telemetry.floatingProfit, 240.5);
+    assert.equal(cfgLivePosJson.telemetry.positions.length, 1);
+    assert.equal(cfgLivePosJson.telemetry.positions[0].ticket, 88112233);
+
+    // 9. Disconnect cleans up
     const delRes = await fetch(`${baseUrl}/api/mt5/config`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
     const delJson = (await delRes.json()) as { config: { enabled: boolean; hasKey: boolean } };

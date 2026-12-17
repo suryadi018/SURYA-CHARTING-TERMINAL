@@ -262,9 +262,15 @@ export function ChartTradeTicket({
                 : 'bg-slate-600'
             }`}
           />
-          <span className="truncate text-slate-300 font-mono">
+          <span className="truncate text-slate-300 font-mono tabular-nums">
             {mt5Active
-              ? `MT5 Auto-Sync · ${mt5Config.mt5Login}`
+              ? mt5Telemetry.connected && mt5Telemetry.equity !== undefined
+                ? `MT5 Eq ${mt5Telemetry.currency || '$'} ${mt5Telemetry.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${
+                    mt5Telemetry.floatingProfit !== undefined
+                      ? ` (${mt5Telemetry.floatingProfit >= 0 ? '+' : '-'}${Math.abs(mt5Telemetry.floatingProfit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+                      : ''
+                  }`
+                : `MT5 Auto-Sync · ${mt5Config.mt5Login}`
               : 'MT5 Auto-Sync belum aktif'}
           </span>
         </div>

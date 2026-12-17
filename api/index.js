@@ -2867,6 +2867,17 @@ function getCloudKvConfig() {
   return { url, token };
 }
 var KV_STORE_KEY = "sbt_store_v1";
+var lastKvSyncAt = 0;
+var lastKvWriteAt = 0;
+var lastMt5BrowserActiveAt = 0;
+var pendingKvSyncPromise = null;
+var pendingKvWritePromise = null;
+function markMt5BrowserActive() {
+  lastMt5BrowserActiveAt = Date.now();
+}
+function isMt5BrowserActive() {
+  return Date.now() - lastMt5BrowserActiveAt <= 25e3;
+}
 function loadStore() {
   try {
     if (!import_node_fs2.default.existsSync(DATA_DIR)) {
@@ -2889,56 +2900,127 @@ function loadStore() {
     console.error("[Store] Failed to load sbt-store.json, using fresh workspace:", err);
   }
 }
-async function syncStoreFromCloudKv() {
-  const kv = getCloudKvConfig();
-  if (!kv) return;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(kv.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${kv.token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(["GET", KV_STORE_KEY]),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (!res.ok) return;
-    const data = await res.json().catch(() => null);
-    if (!data?.result || typeof data.result !== "string") return;
-    const parsed = JSON.parse(data.result);
-    if (parsed && typeof parsed === "object") {
-      store = {
-        users: { ...store.users, ...parsed.users || {} },
-        workspaces: { ...store.workspaces, ...parsed.workspaces || {} }
-      };
-      if (!store.workspaces.guest) {
-        store.workspaces.guest = createDefaultWorkspace();
-      }
-    }
-  } catch {
-  }
+function mt5OrderStatusRank(status) {
+  if (status === "EXECUTED" || status === "FAILED") return 3;
+  if (status === "SENT") return 2;
+  return 1;
 }
-async function saveStoreToCloudKv() {
+function mergeMt5OrdersUnion(localOrders = [], remoteOrders = []) {
+  const byId = /* @__PURE__ */ new Map();
+  for (const ord of [...remoteOrders, ...localOrders]) {
+    if (!ord || !ord.id) continue;
+    const prev = byId.get(ord.id);
+    if (!prev) {
+      byId.set(ord.id, ord);
+      continue;
+    }
+    const prevRank = mt5OrderStatusRank(prev.status);
+    const nextRank = mt5OrderStatusRank(ord.status);
+    if (nextRank > prevRank) {
+      byId.set(ord.id, ord);
+    } else if (nextRank === prevRank && String(ord.updatedAt || "") >= String(prev.updatedAt || "")) {
+      byId.set(ord.id, ord);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))).slice(0, 150);
+}
+async function syncStoreFromCloudKv(force = false) {
   const kv = getCloudKvConfig();
   if (!kv) return;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    await fetch(kv.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${kv.token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(["SET", KV_STORE_KEY, JSON.stringify(store)]),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-  } catch {
+  const now = Date.now();
+  const minIntervalMs = force ? 0 : isMt5BrowserActive() ? 150 : 4e3;
+  if (now - lastKvSyncAt < minIntervalMs) return;
+  if (pendingKvSyncPromise) {
+    await pendingKvSyncPromise;
+    return;
   }
+  pendingKvSyncPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3e3);
+      const res = await fetch(kv.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["GET", KV_STORE_KEY]),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) return;
+      lastKvSyncAt = Date.now();
+      const data = await res.json().catch(() => null);
+      if (!data?.result || typeof data.result !== "string") return;
+      const parsed = JSON.parse(data.result);
+      if (parsed && typeof parsed === "object") {
+        const nextWorkspaces = { ...store.workspaces };
+        for (const [uid, remoteWs] of Object.entries(parsed.workspaces || {})) {
+          const localWs = nextWorkspaces[uid];
+          if (!localWs) {
+            nextWorkspaces[uid] = remoteWs;
+            continue;
+          }
+          const localHb = localWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(localWs.mt5Telemetry.lastHeartbeatAt) : 0;
+          const remoteHb = remoteWs.mt5Telemetry?.lastHeartbeatAt ? Date.parse(remoteWs.mt5Telemetry.lastHeartbeatAt) : 0;
+          const localCfgAt = String(localWs.mt5Config?.updatedAt || "");
+          const remoteCfgAt = String(remoteWs.mt5Config?.updatedAt || "");
+          nextWorkspaces[uid] = {
+            ...remoteWs,
+            mt5Config: localCfgAt > remoteCfgAt ? localWs.mt5Config : remoteWs.mt5Config,
+            mt5Telemetry: localHb > remoteHb ? localWs.mt5Telemetry : remoteWs.mt5Telemetry,
+            mt5Orders: mergeMt5OrdersUnion(localWs.mt5Orders, remoteWs.mt5Orders)
+          };
+        }
+        store = {
+          users: { ...store.users, ...parsed.users || {} },
+          workspaces: nextWorkspaces
+        };
+        if (!store.workspaces.guest) {
+          store.workspaces.guest = createDefaultWorkspace();
+        }
+      }
+    } catch {
+    } finally {
+      pendingKvSyncPromise = null;
+    }
+  })();
+  await pendingKvSyncPromise;
+}
+async function saveStoreToCloudKv(force = false) {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+  const now = Date.now();
+  const minWriteMs = force ? 0 : isMt5BrowserActive() ? 900 : 2e4;
+  if (now - lastKvWriteAt < minWriteMs) return;
+  if (pendingKvWritePromise) {
+    if (!force) return;
+    await pendingKvWritePromise;
+  }
+  pendingKvWritePromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3e3);
+      const res = await fetch(kv.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", KV_STORE_KEY, JSON.stringify(store)]),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        lastKvWriteAt = Date.now();
+        lastKvSyncAt = lastKvWriteAt;
+      }
+    } catch {
+    } finally {
+      pendingKvWritePromise = null;
+    }
+  })();
+  await pendingKvWritePromise;
 }
 function saveStore() {
   try {
@@ -2952,9 +3034,11 @@ function saveStore() {
     console.error("[Store] Failed to persist sbt-store.json:", err);
   }
 }
-async function saveStoreAsync() {
+async function saveStoreAsync(options) {
   saveStore();
-  await saveStoreToCloudKv();
+  if (!options?.skipKv) {
+    await saveStoreToCloudKv(Boolean(options?.forceKv));
+  }
 }
 loadStore();
 function hashPassword(password, salt) {
@@ -3073,6 +3157,13 @@ function getWorkspace(userId) {
   }
   return store.workspaces[userId];
 }
+var verifiedMt5CredentialCache = /* @__PURE__ */ new Map();
+function buildMt5CredCacheDigest(uid, mt5Login, secretHash, secretSalt, rawKey) {
+  return import_node_crypto2.default.createHmac("sha256", secretSalt).update(`${uid}:${mt5Login}:${secretHash}:${rawKey}`).digest("hex");
+}
+function clearMt5CredentialCache() {
+  verifiedMt5CredentialCache.clear();
+}
 function findWorkspaceByMt5Credentials(mt5Login, mt5Key) {
   const cleanLogin = mt5Login.trim();
   const cleanKey = mt5Key.trim();
@@ -3080,11 +3171,21 @@ function findWorkspaceByMt5Credentials(mt5Login, mt5Key) {
   const entries = Object.entries(store.workspaces).sort(
     ([, a], [, b]) => String(b.mt5Config?.updatedAt || "").localeCompare(String(a.mt5Config?.updatedAt || ""))
   );
+  const now = Date.now();
   for (const [uid, ws] of entries) {
     const cfg = ws.mt5Config;
     if (!cfg || !cfg.enabled || !cfg.secretHash || !cfg.secretSalt) continue;
     if (cfg.mt5Login !== cleanLogin) continue;
+    const digest = buildMt5CredCacheDigest(uid, cleanLogin, cfg.secretHash, cfg.secretSalt, cleanKey);
+    const cachedUntil = verifiedMt5CredentialCache.get(digest);
+    if (cachedUntil && cachedUntil > now) {
+      return { uid, workspace: ws };
+    }
     if (verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt)) {
+      if (verifiedMt5CredentialCache.size > 200) {
+        verifiedMt5CredentialCache.clear();
+      }
+      verifiedMt5CredentialCache.set(digest, now + 10 * 6e4);
       return { uid, workspace: ws };
     }
   }
@@ -3120,7 +3221,7 @@ function generateMql5BridgeEa(options) {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.01"
+#property version   "1.03"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -3128,14 +3229,18 @@ input string InpMt5Key        = ""; // Masukkan Kata Kunci MT5 yang sama dengan 
 input string InpSymbolSuffix  = "${suffix}";
 input long   InpMagicNumber   = ${magic};
 input int    InpSlippagePts   = ${slippage};
-input int    InpPollSec       = 1;
+input int    InpPollMs        = 500; // Interval polling super cepat (ms)
 
 datetime g_lastHeartbeat = 0;
+int      g_pollMs        = 500;
+bool     g_isPolling     = false;
 
 string EscapeJson(string s)
 {
    StringReplace(s, "\\\\", "\\\\\\\\");
    StringReplace(s, "\\"", "\\\\\\"");
+   StringReplace(s, "\\r", " ");
+   StringReplace(s, "\\n", " ");
    return s;
 }
 
@@ -3154,7 +3259,7 @@ string ExtractJsonString(const string &json, const string key)
       while(endPos < len)
       {
          ushort ch = StringGetCharacter(json, endPos);
-         if(ch == ',' || ch == '}' || ch == ' ') break;
+         if(ch == ',' || ch == '}' || ch == ']' || ch == ' ') break;
          endPos++;
       }
       return StringSubstr(json, i, endPos - i);
@@ -3218,13 +3323,21 @@ ulong FindOpenTicketByTag(string positionId, string brokerSymbol)
 {
    string expectedComment = "SBT:" + positionId;
    int total = PositionsTotal();
+   // First pass: exact SBT positionId tag match
    for(int i = total - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
-      string cmt = PositionGetString(POSITION_COMMENT);
+      if(PositionGetString(POSITION_COMMENT) == expectedComment)
+         return ticket;
+   }
+   // Second pass fallback: matching MagicNumber + symbol
+   for(int i = total - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
       long magic = PositionGetInteger(POSITION_MAGIC);
-      if(cmt == expectedComment || (magic == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == brokerSymbol))
+      if(magic == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == brokerSymbol)
          return ticket;
    }
    return 0;
@@ -3245,7 +3358,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 5000, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 2500, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();
@@ -3256,21 +3369,78 @@ bool PostJson(const string path, const string payload, string &responseText)
    return true;
 }
 
-void SendHeartbeat()
+string BuildOpenPositionsJson()
 {
-   string payload = StringFormat(
-      "{\\"brokerServer\\":\\"%s\\",\\"accountName\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"marginFree\\":%.2f,\\"openPositionsCount\\":%d,\\"terminalVersion\\":\\"%d\\"}",
+   int total = PositionsTotal();
+   int cap = MathMin(total, 40);
+   string arr = "[";
+   int written = 0;
+
+   for(int i = 0; i < cap; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      string posSym  = PositionGetString(POSITION_SYMBOL);
+      long   posType = PositionGetInteger(POSITION_TYPE);
+      double vol     = PositionGetDouble(POSITION_VOLUME);
+      double openPx  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curPx   = PositionGetDouble(POSITION_PRICE_CURRENT);
+      double sl      = PositionGetDouble(POSITION_SL);
+      double tp      = PositionGetDouble(POSITION_TP);
+      double profit  = PositionGetDouble(POSITION_PROFIT);
+      double swap    = PositionGetDouble(POSITION_SWAP);
+      string opened  = TimeToString((datetime)PositionGetInteger(POSITION_TIME), TIME_DATE|TIME_SECONDS);
+      string cmt     = PositionGetString(POSITION_COMMENT);
+      int    digits  = (int)SymbolInfoInteger(posSym, SYMBOL_DIGITS);
+      if(digits < 0 || digits > 8) digits = 5;
+
+      if(written > 0) arr += ",";
+      arr += StringFormat(
+         "{\\"ticket\\":%I64u,\\"symbol\\":\\"%s\\",\\"side\\":\\"%s\\",\\"volume\\":%.2f,\\"openPrice\\":%s,\\"currentPrice\\":%s,\\"stopLoss\\":%s,\\"takeProfit\\":%s,\\"profit\\":%.2f,\\"swap\\":%.2f,\\"openedAt\\":\\"%s\\",\\"comment\\":\\"%s\\"}",
+         ticket,
+         EscapeJson(posSym),
+         (posType == POSITION_TYPE_BUY) ? "LONG" : "SHORT",
+         vol,
+         DoubleToString(openPx, digits),
+         DoubleToString(curPx, digits),
+         DoubleToString(sl, digits),
+         DoubleToString(tp, digits),
+         profit,
+         swap,
+         EscapeJson(opened),
+         EscapeJson(cmt)
+      );
+      written++;
+   }
+
+   arr += "]";
+   return arr;
+}
+
+string BuildTelemetryJson()
+{
+   string positionsJson = BuildOpenPositionsJson();
+   return StringFormat(
+      "{\\"brokerServer\\":\\"%s\\",\\"accountName\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"floatingProfit\\":%.2f,\\"margin\\":%.2f,\\"marginFree\\":%.2f,\\"marginLevel\\":%.2f,\\"openPositionsCount\\":%d,\\"terminalVersion\\":\\"%d\\",\\"positions\\":%s}",
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
       EscapeJson(AccountInfoString(ACCOUNT_NAME)),
       EscapeJson(AccountInfoString(ACCOUNT_CURRENCY)),
       AccountInfoDouble(ACCOUNT_BALANCE),
       AccountInfoDouble(ACCOUNT_EQUITY),
+      AccountInfoDouble(ACCOUNT_PROFIT),
+      AccountInfoDouble(ACCOUNT_MARGIN),
       AccountInfoDouble(ACCOUNT_MARGIN_FREE),
+      AccountInfoDouble(ACCOUNT_MARGIN_LEVEL),
       PositionsTotal(),
-      TerminalInfoInteger(TERMINAL_BUILD)
+      TerminalInfoInteger(TERMINAL_BUILD),
+      positionsJson
    );
+}
+
+void SendHeartbeat()
+{
    string resp = "";
-   PostJson("/api/mt5/bridge/heartbeat", payload, resp);
+   PostJson("/api/mt5/bridge/heartbeat", BuildTelemetryJson(), resp);
 }
 
 void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string msg)
@@ -3287,18 +3457,17 @@ void AckOrder(string orderId, bool ok, ulong ticket, double execPrice, string ms
    PostJson("/api/mt5/bridge/ack", payload, resp);
 }
 
-void ProcessPollResponse(const string &resp)
+void ExecuteSingleOrderJson(const string &orderJson)
 {
-   if(!ExtractJsonBool(resp, "hasOrder")) return;
-
-   string orderId    = ExtractJsonString(resp, "id");
-   string positionId = ExtractJsonString(resp, "positionId");
-   string action     = ExtractJsonString(resp, "action");
-   string rawSym     = ExtractJsonString(resp, "symbol");
-   string side       = ExtractJsonString(resp, "side");
-   double lots       = ExtractJsonDouble(resp, "lotSize");
-   double sl         = ExtractJsonDouble(resp, "stopLoss");
-   double tp         = ExtractJsonDouble(resp, "takeProfit");
+   string orderId    = ExtractJsonString(orderJson, "id");
+   string positionId = ExtractJsonString(orderJson, "positionId");
+   string action     = ExtractJsonString(orderJson, "action");
+   string rawSym     = ExtractJsonString(orderJson, "symbol");
+   string side       = ExtractJsonString(orderJson, "side");
+   double lots       = ExtractJsonDouble(orderJson, "lotSize");
+   double sl         = ExtractJsonDouble(orderJson, "stopLoss");
+   double tp         = ExtractJsonDouble(orderJson, "takeProfit");
+   ulong  reqTicket  = (ulong)StringToInteger(ExtractJsonString(orderJson, "mt5Ticket"));
 
    if(orderId == "" || rawSym == "") return;
 
@@ -3326,12 +3495,13 @@ void ProcessPollResponse(const string &resp)
       req.tp           = normTp;
       req.deviation    = (ulong)InpSlippagePts;
       req.magic        = (ulong)InpMagicNumber;
-      req.comment      = "SBT:" + positionId;
+      req.comment      = StringSubstr("SBT:" + positionId, 0, 31);
       req.type_filling = ResolveFillingMode(sym);
 
       bool sent = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
-      ulong dealTicket = res.order > 0 ? res.order : res.deal;
-      double execPrice = res.price;
+      ulong dealTicket = sent ? FindOpenTicketByTag(positionId, sym) : 0;
+      if(dealTicket == 0) dealTicket = (res.order > 0 ? res.order : res.deal);
+      double execPrice = res.price > 0 ? res.price : req.price;
       string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
       AckOrder(orderId, sent, dealTicket, execPrice, msg);
       return;
@@ -3339,7 +3509,7 @@ void ProcessPollResponse(const string &resp)
 
    if(action == "MODIFY_SLTP")
    {
-      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      ulong posTicket = (reqTicket > 0 && PositionSelectByTicket(reqTicket)) ? reqTicket : FindOpenTicketByTag(positionId, sym);
       if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for modify");
@@ -3350,11 +3520,15 @@ void ProcessPollResponse(const string &resp)
       ZeroMemory(req);
       ZeroMemory(res);
 
+      string posSym = PositionGetString(POSITION_SYMBOL);
+      int posDigits = (int)SymbolInfoInteger(posSym, SYMBOL_DIGITS);
+      if(posDigits <= 0) posDigits = digits;
+
       req.action   = TRADE_ACTION_SLTP;
       req.position = posTicket;
-      req.symbol   = PositionGetString(POSITION_SYMBOL);
-      req.sl       = normSl;
-      req.tp       = normTp;
+      req.symbol   = posSym;
+      req.sl       = sl > 0 ? NormalizeDouble(sl, posDigits) : 0.0;
+      req.tp       = tp > 0 ? NormalizeDouble(tp, posDigits) : 0.0;
       req.magic    = (ulong)InpMagicNumber;
 
       bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
@@ -3365,7 +3539,7 @@ void ProcessPollResponse(const string &resp)
 
    if(action == "CLOSE")
    {
-      ulong posTicket = FindOpenTicketByTag(positionId, sym);
+      ulong posTicket = (reqTicket > 0 && PositionSelectByTicket(reqTicket)) ? reqTicket : FindOpenTicketByTag(positionId, sym);
       if(posTicket == 0 || !PositionSelectByTicket(posTicket))
       {
          AckOrder(orderId, false, 0, 0.0, "Open MT5 position not found for close");
@@ -3391,9 +3565,80 @@ void ProcessPollResponse(const string &resp)
       req.type_filling = ResolveFillingMode(posSym);
 
       bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
-      double closePx = res.price;
+      double closePx = res.price > 0 ? res.price : req.price;
       string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
       AckOrder(orderId, ok, posTicket, closePx, msg);
+   }
+}
+
+void ProcessPollResponse(const string &resp)
+{
+   int srvPollMs = (int)ExtractJsonDouble(resp, "pollIntervalMs");
+   if(srvPollMs >= 250 && srvPollMs <= 10000 && srvPollMs != g_pollMs)
+   {
+      g_pollMs = srvPollMs;
+      EventSetMillisecondTimer(g_pollMs);
+   }
+
+   if(!ExtractJsonBool(resp, "hasOrder")) return;
+
+   int executedCount = 0;
+   int arrPos = StringFind(resp, "\\"orders\\":[");
+   if(arrPos >= 0)
+   {
+      int i = arrPos + StringLen("\\"orders\\":[");
+      int len = StringLen(resp);
+      bool inStr = false;
+      bool esc = false;
+      int objStart = -1;
+      int depth = 0;
+
+      while(i < len)
+      {
+         ushort ch = StringGetCharacter(resp, i);
+         if(inStr)
+         {
+            if(esc) esc = false;
+            else if(ch == '\\\\') esc = true;
+            else if(ch == '"') inStr = false;
+         }
+         else
+         {
+            if(ch == '"') inStr = true;
+            else if(ch == '{')
+            {
+               if(depth == 0) objStart = i;
+               depth++;
+            }
+            else if(ch == '}')
+            {
+               depth--;
+               if(depth == 0 && objStart >= 0)
+               {
+                  string objJson = StringSubstr(resp, objStart, i - objStart + 1);
+                  ExecuteSingleOrderJson(objJson);
+                  executedCount++;
+                  objStart = -1;
+               }
+            }
+            else if(ch == ']' && depth == 0)
+            {
+               break;
+            }
+         }
+         i++;
+      }
+   }
+
+   if(executedCount == 0)
+   {
+      ExecuteSingleOrderJson(resp);
+      executedCount = 1;
+   }
+
+   if(executedCount > 0)
+   {
+      SendHeartbeat();
    }
 }
 
@@ -3410,9 +3655,10 @@ int OnInit()
       Alert("SBT_MT5_AutoBridge: Account login aktif (" + currentLogin + ") tidak cocok dengan InpMt5Login (" + InpMt5Login + ").");
       return(INIT_PARAMETERS_INCORRECT);
    }
-   EventSetTimer(MathMax(1, InpPollSec));
+   g_pollMs = MathMax(250, MathMin(10000, InpPollMs));
+   EventSetMillisecondTimer(g_pollMs);
    SendHeartbeat();
-   Print("[SBT Bridge] Active & polling ", InpBridgeBaseUrl);
+   PrintFormat("[SBT Bridge v1.03] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
    return(INIT_SUCCEEDED);
 }
 
@@ -3423,16 +3669,15 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
-   if(TimeCurrent() - g_lastHeartbeat >= 10)
+   if(g_isPolling) return;
+   g_isPolling = true;
+   string pollResp = "";
+   if(PostJson("/api/mt5/bridge/poll", BuildTelemetryJson(), pollResp))
    {
       g_lastHeartbeat = TimeCurrent();
-      SendHeartbeat();
-   }
-   string pollResp = "";
-   if(PostJson("/api/mt5/bridge/poll", "{}", pollResp))
-   {
       ProcessPollResponse(pollResp);
    }
+   g_isPolling = false;
 }
 `;
 }
@@ -3522,6 +3767,70 @@ function computeLiveMt5Telemetry(ws) {
     connected: isFresh,
     metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
   };
+}
+function sanitizeIncomingMt5Positions(raw) {
+  if (!Array.isArray(raw)) return void 0;
+  const result = [];
+  for (const item of raw.slice(0, 40)) {
+    if (!item || typeof item !== "object") continue;
+    const p = item;
+    const ticket = Number(p.ticket);
+    const symbol = typeof p.symbol === "string" ? p.symbol.trim().slice(0, 32) : "";
+    const volume = Number(p.volume);
+    const openPrice = Number(p.openPrice);
+    const currentPrice = Number(p.currentPrice);
+    const profit = Number(p.profit);
+    if (!Number.isFinite(ticket) || ticket <= 0 || !symbol) continue;
+    result.push({
+      ticket: Math.trunc(ticket),
+      symbol,
+      side: p.side === "SHORT" ? "SHORT" : "LONG",
+      volume: Number.isFinite(volume) ? volume : 0,
+      openPrice: Number.isFinite(openPrice) ? openPrice : 0,
+      currentPrice: Number.isFinite(currentPrice) ? currentPrice : 0,
+      stopLoss: Number.isFinite(Number(p.stopLoss)) ? Number(p.stopLoss) : 0,
+      takeProfit: Number.isFinite(Number(p.takeProfit)) ? Number(p.takeProfit) : 0,
+      profit: Number.isFinite(profit) ? profit : 0,
+      swap: Number.isFinite(Number(p.swap)) ? Number(p.swap) : 0,
+      openedAt: typeof p.openedAt === "string" ? p.openedAt.slice(0, 40) : void 0,
+      comment: typeof p.comment === "string" ? p.comment.slice(0, 64) : void 0
+    });
+  }
+  return result;
+}
+function applyMt5TelemetryPayload(ws, b, nowIso) {
+  const prev = ws.mt5Telemetry || createDefaultMt5Telemetry();
+  const nextBalance = Number.isFinite(Number(b.balance)) ? Number(b.balance) : prev.balance;
+  const nextEquity = Number.isFinite(Number(b.equity)) ? Number(b.equity) : prev.equity;
+  const nextFloating = Number.isFinite(Number(b.floatingProfit)) ? Number(b.floatingProfit) : prev.floatingProfit;
+  const nextMargin = Number.isFinite(Number(b.margin)) ? Number(b.margin) : prev.margin;
+  const nextMarginFree = Number.isFinite(Number(b.marginFree)) ? Number(b.marginFree) : prev.marginFree;
+  const nextMarginLevel = Number.isFinite(Number(b.marginLevel)) ? Number(b.marginLevel) : prev.marginLevel;
+  const nextOpenCount = Number.isFinite(Number(b.openPositionsCount)) ? Math.trunc(Number(b.openPositionsCount)) : prev.openPositionsCount;
+  const parsedPositions = sanitizeIncomingMt5Positions(b.positions);
+  const nextPositions = parsedPositions !== void 0 ? parsedPositions : prev.positions;
+  const hasMetrics = Number.isFinite(Number(b.balance)) || Number.isFinite(Number(b.equity)) || Number.isFinite(Number(b.floatingProfit)) || Number.isFinite(Number(b.marginFree)) || Number.isFinite(Number(b.openPositionsCount)) || parsedPositions !== void 0;
+  const positionsChanged = parsedPositions !== void 0 && JSON.stringify(prev.positions || []) !== JSON.stringify(parsedPositions);
+  const metricsChanged = nextBalance !== prev.balance || nextEquity !== prev.equity || nextFloating !== prev.floatingProfit || nextMargin !== prev.margin || nextMarginFree !== prev.marginFree || nextOpenCount !== prev.openPositionsCount || positionsChanged;
+  ws.mt5Telemetry = {
+    ...prev,
+    connected: true,
+    lastHeartbeatAt: nowIso,
+    brokerServer: typeof b.brokerServer === "string" && b.brokerServer ? b.brokerServer.slice(0, 80) : prev.brokerServer,
+    accountName: typeof b.accountName === "string" && b.accountName ? b.accountName.slice(0, 80) : prev.accountName,
+    currency: typeof b.currency === "string" && b.currency ? b.currency.slice(0, 12) : prev.currency,
+    balance: nextBalance,
+    equity: nextEquity,
+    floatingProfit: nextFloating,
+    margin: nextMargin,
+    marginFree: nextMarginFree,
+    marginLevel: nextMarginLevel,
+    openPositionsCount: nextOpenCount,
+    positions: nextPositions,
+    terminalVersion: b.terminalVersion !== void 0 && b.terminalVersion !== "" ? String(b.terminalVersion).slice(0, 32) : prev.terminalVersion,
+    metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
+  };
+  return { hasMetrics, metricsChanged };
 }
 var firebaseApiKey = "";
 try {
@@ -3998,12 +4307,14 @@ function createApiApp() {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to save alerts" });
     }
   });
-  app.use("/api/mt5", async (_req, _res, next) => {
-    await syncStoreFromCloudKv();
+  app.use("/api/mt5", async (req, _res, next) => {
+    const forceSync = req.method === "PUT" || req.method === "DELETE" || req.path === "/orders" || req.path === "/restore" || req.path === "/bridge/ack";
+    await syncStoreFromCloudKv(forceSync);
     next();
   });
   app.get("/api/mt5/config", async (req, res) => {
     try {
+      markMt5BrowserActive();
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
       res.json({
@@ -4067,7 +4378,8 @@ function createApiApp() {
         metaApiAccountId,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      await saveStoreAsync();
+      clearMt5CredentialCache();
+      await saveStoreAsync({ forceKv: true });
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         cloudVerifier: secretHash && secretSalt ? { keyHash: secretHash, keySalt: secretSalt, keyHint: keyHint || "" } : void 0,
@@ -4115,7 +4427,8 @@ function createApiApp() {
         metaApiAccountId,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      await saveStoreAsync();
+      clearMt5CredentialCache();
+      await saveStoreAsync({ forceKv: true });
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         telemetry: computeLiveMt5Telemetry(ws),
@@ -4131,7 +4444,8 @@ function createApiApp() {
       const ws = getWorkspace(uid);
       ws.mt5Config = createDefaultMt5Config();
       ws.mt5Telemetry = createDefaultMt5Telemetry();
-      await saveStoreAsync();
+      clearMt5CredentialCache();
+      await saveStoreAsync({ forceKv: true });
       res.json({
         config: sanitizeMt5Config(ws.mt5Config),
         telemetry: computeLiveMt5Telemetry(ws)
@@ -4142,6 +4456,7 @@ function createApiApp() {
   });
   app.get("/api/mt5/orders", async (req, res) => {
     try {
+      markMt5BrowserActive();
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
       res.json({
@@ -4154,6 +4469,7 @@ function createApiApp() {
   });
   app.post("/api/mt5/orders", async (req, res) => {
     try {
+      markMt5BrowserActive();
       const uid = await resolveRequestUserId(req);
       const ws = getWorkspace(uid);
       const cfg = ws.mt5Config;
@@ -4177,12 +4493,13 @@ function createApiApp() {
         res.status(400).json({ error: "Payload order MT5 tidak valid." });
         return;
       }
-      const prevTicket = ws.mt5Orders.find(
+      const requestedTicket = Number(body.mt5Ticket);
+      const prevTicket = Number.isFinite(requestedTicket) && requestedTicket > 0 ? Math.trunc(requestedTicket) : ws.mt5Orders.find(
         (o) => o.positionId === positionId && typeof o.mt5Ticket === "number" && o.mt5Ticket > 0
       )?.mt5Ticket;
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
       const order = {
-        id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         positionId,
         mt5Login: cfg.mt5Login,
         action,
@@ -4212,7 +4529,7 @@ function createApiApp() {
         }
       }
       ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
-      await saveStoreAsync();
+      await saveStoreAsync({ forceKv: true });
       res.status(201).json({ order });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to queue MT5 order" });
@@ -4268,21 +4585,8 @@ function createApiApp() {
     }
     const b = req.body || {};
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    match.workspace.mt5Telemetry = {
-      ...match.workspace.mt5Telemetry,
-      connected: true,
-      lastHeartbeatAt: nowIso,
-      brokerServer: typeof b.brokerServer === "string" ? b.brokerServer.slice(0, 80) : match.workspace.mt5Telemetry?.brokerServer,
-      accountName: typeof b.accountName === "string" ? b.accountName.slice(0, 80) : match.workspace.mt5Telemetry?.accountName,
-      currency: typeof b.currency === "string" ? b.currency.slice(0, 12) : match.workspace.mt5Telemetry?.currency,
-      balance: Number.isFinite(Number(b.balance)) ? Number(b.balance) : match.workspace.mt5Telemetry?.balance,
-      equity: Number.isFinite(Number(b.equity)) ? Number(b.equity) : match.workspace.mt5Telemetry?.equity,
-      marginFree: Number.isFinite(Number(b.marginFree)) ? Number(b.marginFree) : match.workspace.mt5Telemetry?.marginFree,
-      openPositionsCount: Number.isFinite(Number(b.openPositionsCount)) ? Math.trunc(Number(b.openPositionsCount)) : match.workspace.mt5Telemetry?.openPositionsCount,
-      terminalVersion: b.terminalVersion !== void 0 ? String(b.terminalVersion).slice(0, 32) : match.workspace.mt5Telemetry?.terminalVersion,
-      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
-    };
-    await saveStoreAsync();
+    const { metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
+    await saveStoreAsync({ skipKv: !metricsChanged });
     res.json({ ok: true, serverTime: nowIso });
   });
   app.post("/api/mt5/bridge/poll", async (req, res) => {
@@ -4293,37 +4597,59 @@ function createApiApp() {
       res.status(401).json({ error: "Invalid MT5 login or sync key." });
       return;
     }
+    const b = req.body || {};
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    match.workspace.mt5Telemetry = {
-      ...match.workspace.mt5Telemetry,
-      connected: true,
-      lastHeartbeatAt: nowIso,
-      metaApiConfigured: Boolean(process.env.METAAPI_TOKEN?.trim())
-    };
-    const pendingIndex = [...match.workspace.mt5Orders].reverse().findIndex((o) => o.status === "PENDING");
-    if (pendingIndex === -1) {
-      saveStore();
-      res.json({ hasOrder: false });
+    const { hasMetrics, metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
+    const recommendedPollMs = isMt5BrowserActive() ? 500 : 2500;
+    let reconciled = false;
+    const livePositions = match.workspace.mt5Telemetry.positions || [];
+    if (livePositions.length > 0) {
+      for (const ord of match.workspace.mt5Orders) {
+        if (ord.action !== "OPEN" || ord.status !== "SENT" && ord.status !== "PENDING") continue;
+        const fullTag = `SBT:${ord.positionId}`;
+        const truncTag = fullTag.slice(0, 31);
+        const liveMatch = livePositions.find(
+          (p) => p.comment === fullTag || p.comment === truncTag
+        );
+        if (liveMatch) {
+          ord.status = "EXECUTED";
+          ord.mt5Ticket = liveMatch.ticket;
+          if (liveMatch.openPrice > 0) ord.executedPrice = liveMatch.openPrice;
+          ord.brokerMessage = `Tereksekusi #${liveMatch.ticket} (live sync MT5)`;
+          ord.updatedAt = nowIso;
+          reconciled = true;
+        }
+      }
+    }
+    const pendingOrders = [...match.workspace.mt5Orders].reverse().filter((o) => o.status === "PENDING").slice(0, 10);
+    if (pendingOrders.length === 0) {
+      await saveStoreAsync({ skipKv: !(reconciled || hasMetrics && metricsChanged), forceKv: reconciled });
+      res.json({ hasOrder: false, pollIntervalMs: recommendedPollMs });
       return;
     }
-    const realIndex = match.workspace.mt5Orders.length - 1 - pendingIndex;
-    const order = match.workspace.mt5Orders[realIndex];
-    order.status = "SENT";
-    order.updatedAt = nowIso;
-    order.brokerMessage = "Dikirim ke terminal MT5...";
-    await saveStoreAsync();
+    for (const ord of pendingOrders) {
+      ord.status = "SENT";
+      ord.updatedAt = nowIso;
+      ord.brokerMessage = "Dikirim ke terminal MT5...";
+    }
+    await saveStoreAsync({ forceKv: true });
+    const formattedOrders = pendingOrders.map((ord) => ({
+      id: ord.id,
+      positionId: ord.positionId,
+      action: ord.action,
+      symbol: resolveBrokerSymbol(ord.symbol, match.workspace.mt5Config.symbolSuffix),
+      side: ord.side,
+      lotSize: ord.lotSize,
+      entryPrice: ord.entryPrice,
+      stopLoss: ord.stopLoss,
+      takeProfit: ord.takeProfit,
+      mt5Ticket: ord.mt5Ticket || 0
+    }));
     res.json({
       hasOrder: true,
-      id: order.id,
-      positionId: order.positionId,
-      action: order.action,
-      symbol: resolveBrokerSymbol(order.symbol, match.workspace.mt5Config.symbolSuffix),
-      side: order.side,
-      lotSize: order.lotSize,
-      entryPrice: order.entryPrice,
-      stopLoss: order.stopLoss,
-      takeProfit: order.takeProfit,
-      mt5Ticket: order.mt5Ticket || 0
+      pollIntervalMs: recommendedPollMs,
+      ...formattedOrders[0],
+      orders: formattedOrders
     });
   });
   app.post("/api/mt5/bridge/ack", async (req, res) => {
@@ -4341,6 +4667,10 @@ function createApiApp() {
       res.status(404).json({ error: "MT5 order command not found." });
       return;
     }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    if (b.telemetry && typeof b.telemetry === "object") {
+      applyMt5TelemetryPayload(match.workspace, b.telemetry, nowIso);
+    }
     const executed = Boolean(b.executed);
     const ticketRaw = Number(b.mt5Ticket);
     const execPriceRaw = Number(b.executedPrice);
@@ -4352,8 +4682,8 @@ function createApiApp() {
     } else {
       order.brokerMessage = executed ? "Tereksekusi di MT5" : "Eksekusi MT5 gagal";
     }
-    order.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    await saveStoreAsync();
+    order.updatedAt = nowIso;
+    await saveStoreAsync({ forceKv: true });
     res.json({ ok: true, order });
   });
   app.use("/api", (_req, res) => {
