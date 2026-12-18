@@ -333,6 +333,8 @@ export function ChartPane({
   const pendingViewportRestoreRef = useRef<{ from?: number; to?: number; fitAll?: boolean } | null>(null);
   const skipNextEdgeLoadRef = useRef(false);
   const activeSessionKeyRef = useRef('');
+  const updateMainChartBarsInPlaceRef = useRef<((merged: OHLCVBar[]) => void) | null>(null);
+  const updateOscChartBarsInPlaceRef = useRef<((merged: OHLCVBar[]) => void) | null>(null);
   const lastTimeframeViewRef = useRef<TimeframeViewportSnapshot | null>(null);
   const currentTimeframeRef = useRef<Timeframe>(pane.timeframe);
   currentTimeframeRef.current = pane.timeframe;
@@ -481,19 +483,44 @@ export function ChartPane({
 
       const merged = [...newOlder, ...latestCurrent].sort((a, b) => a.time - b.time);
       const prependedCount = newOlder.length;
-      const curVr = chartRef.current?.timeScale().getVisibleLogicalRange();
-      if (fitAllAfterLoad) {
-        pendingViewportRestoreRef.current = { fitAll: true };
-        skipNextEdgeLoadRef.current = true;
-      } else if (curVr) {
-        pendingViewportRestoreRef.current = {
-          from: Number(curVr.from) + prependedCount,
-          to: Number(curVr.to) + prependedCount,
-        };
+      const canUpdateInPlace =
+        pane.chartType !== 'renko' &&
+        pane.chartType !== 'point_figure' &&
+        Boolean(updateMainChartBarsInPlaceRef.current) &&
+        Boolean(chartRef.current);
+
+      if (canUpdateInPlace && chartRef.current) {
+        const curVr = chartRef.current.timeScale().getVisibleLogicalRange();
+        barsRef.current = merged;
+        setBars(merged);
+        updateMainChartBarsInPlaceRef.current?.(merged);
+        updateOscChartBarsInPlaceRef.current?.(merged);
+        if (fitAllAfterLoad) {
+          skipNextEdgeLoadRef.current = true;
+          chartRef.current.timeScale().fitContent();
+        } else if (curVr) {
+          skipNextEdgeLoadRef.current = true;
+          chartRef.current.timeScale().setVisibleLogicalRange({
+            from: (Number(curVr.from) + prependedCount) as Logical,
+            to: (Number(curVr.to) + prependedCount) as Logical,
+          });
+        }
+        setRenderTick((t) => t + 1);
+      } else {
+        const curVr = chartRef.current?.timeScale().getVisibleLogicalRange();
+        if (fitAllAfterLoad) {
+          pendingViewportRestoreRef.current = { fitAll: true };
+          skipNextEdgeLoadRef.current = true;
+        } else if (curVr) {
+          pendingViewportRestoreRef.current = {
+            from: Number(curVr.from) + prependedCount,
+            to: Number(curVr.to) + prependedCount,
+          };
+        }
+        barsRef.current = merged;
+        setBars(merged);
+        setDataVersion((v) => v + 1);
       }
-      barsRef.current = merged;
-      setBars(merged);
-      setDataVersion((v) => v + 1);
     } catch {
       // Non-fatal pagination error; allow retry on next pan left
       oldestAttemptedBeforeRef.current = null;
@@ -613,13 +640,24 @@ export function ChartPane({
         scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
         textColor: chartAppearance.textColor,
       },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
       timeScale: {
         borderColor: '#1E293B',
         timeVisible: true,
         secondsVisible: ['1s', '5s', '15s', '30s'].includes(pane.timeframe),
         rightOffset: minimalChrome ? 6 : 8,
         minBarSpacing: 0.08,
-        fixLeftEdge: true,
+        fixLeftEdge: false,
       },
     });
     chartRef.current = chart;
@@ -698,19 +736,21 @@ export function ChartPane({
     const sourceBars = activeBarsRef.current.length > 0 ? activeBarsRef.current : initialChartBars;
     const overlays = pane.indicators.filter((i) => i.visible && i.placement === 'overlay');
     const markers: any[] = [];
+    const overlaySeriesUpdaters: Array<(nextSrc: OHLCVBar[]) => void> = [];
+    const markerUpdaters: Array<(nextSrc: OHLCVBar[]) => any[]> = [];
 
     for (const ind of overlays) {
       const lw = (ind.lineWidth || 2) as 1 | 2 | 3 | 4;
       const ls = toLwLineStyle(ind.lineStyle);
       const src = ind.source || 'close';
 
-      const addLine = (
-        pts: { time: number; value: number }[],
+      const registerLine = (
+        computePts: (b: OHLCVBar[]) => { time: number; value: number }[],
         color: string,
         width: 1 | 2 | 3 | 4 = lw,
         style: LineStyle = ls
       ) => {
-        if (pts.length === 0) return;
+        const initialPts = computePts(sourceBars);
         const s = chart.addLineSeries({
           color,
           lineWidth: width,
@@ -718,67 +758,88 @@ export function ChartPane({
           priceLineVisible: false,
           lastValueVisible: true,
         });
-        s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+        if (initialPts.length > 0) {
+          s.setData(initialPts.map((p) => ({ time: p.time as Time, value: p.value })));
+        }
+        overlaySeriesUpdaters.push((nextSrc) => {
+          const pts = computePts(nextSrc);
+          s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+        });
       };
 
       switch (ind.id) {
         case 'EMA':
-          addLine(calcEMA(sourceBars, ind.params.period || 20, src), ind.color);
+          registerLine((b) => calcEMA(b, ind.params.period || 20, src), ind.color);
           break;
         case 'SMA':
-          addLine(calcSMA(sourceBars, ind.params.period || 50, src), ind.color);
+          registerLine((b) => calcSMA(b, ind.params.period || 50, src), ind.color);
           break;
         case 'WMA':
-          addLine(calcWMA(sourceBars, ind.params.period || 20, src), ind.color);
+          registerLine((b) => calcWMA(b, ind.params.period || 20, src), ind.color);
           break;
         case 'VWMA':
-          addLine(calcVWMA(sourceBars, ind.params.period || 20, src), ind.color);
+          registerLine((b) => calcVWMA(b, ind.params.period || 20, src), ind.color);
           break;
         case 'VWAP':
-          addLine(calcVWAP(sourceBars, 0), ind.color);
+          registerLine((b) => calcVWAP(b, 0), ind.color);
           break;
         case 'ANCHORED_VWAP': {
-          const offset = Math.max(0, sourceBars.length - (ind.params.anchorOffset || 30));
-          addLine(calcVWAP(sourceBars, offset), ind.color, lw, LineStyle.Dashed);
+          const anchorLen = ind.params.anchorOffset || 30;
+          registerLine(
+            (b) => calcVWAP(b, Math.max(0, b.length - anchorLen)),
+            ind.color,
+            lw,
+            LineStyle.Dashed
+          );
           break;
         }
-        case 'SUPERTREND': {
-          const st = calcSupertrend(sourceBars, ind.params.period || 10, ind.params.multiplier || 3);
-          addLine(st.line, ind.color, lw, ls);
+        case 'SUPERTREND':
+          registerLine(
+            (b) => calcSupertrend(b, ind.params.period || 10, ind.params.multiplier || 3).line,
+            ind.color,
+            lw,
+            ls
+          );
           break;
-        }
         case 'ICHIMOKU': {
-          const ich = calcIchimoku(sourceBars, ind.params.tenkan || 9, ind.params.kijun || 26, ind.params.senkou || 52);
-          addLine(ich.tenkan, ind.color, 1);
-          addLine(ich.kijun, ind.secondaryColor || '#F59E0B', 1);
-          addLine(ich.senkouA, 'rgba(0,255,0,0.75)', 1, LineStyle.Dotted);
-          addLine(ich.senkouB, 'rgba(255,0,0,0.75)', 1, LineStyle.Dotted);
+          const t = ind.params.tenkan || 9;
+          const k = ind.params.kijun || 26;
+          const sLen = ind.params.senkou || 52;
+          registerLine((b) => calcIchimoku(b, t, k, sLen).tenkan, ind.color, 1);
+          registerLine((b) => calcIchimoku(b, t, k, sLen).kijun, ind.secondaryColor || '#F59E0B', 1);
+          registerLine((b) => calcIchimoku(b, t, k, sLen).senkouA, 'rgba(0,255,0,0.75)', 1, LineStyle.Dotted);
+          registerLine((b) => calcIchimoku(b, t, k, sLen).senkouB, 'rgba(255,0,0,0.75)', 1, LineStyle.Dotted);
           break;
         }
-        case 'PSAR': {
-          const psar = calcParabolicSAR(sourceBars, ind.params.step || 0.02, ind.params.max || 0.2);
-          addLine(psar, ind.color, 1, LineStyle.Dotted);
+        case 'PSAR':
+          registerLine(
+            (b) => calcParabolicSAR(b, ind.params.step || 0.02, ind.params.max || 0.2),
+            ind.color,
+            1,
+            LineStyle.Dotted
+          );
           break;
-        }
         case 'BB': {
-          const bb = calcBollingerBands(sourceBars, ind.params.period || 20, ind.params.stdDev || 2, src);
-          addLine(bb.upper, ind.color, lw, ls);
-          addLine(bb.basis, ind.secondaryColor || '#94A3B8', 1, LineStyle.Dashed);
-          addLine(bb.lower, ind.color, lw, ls);
+          const p = ind.params.period || 20;
+          const sd = ind.params.stdDev || 2;
+          registerLine((b) => calcBollingerBands(b, p, sd, src).upper, ind.color, lw, ls);
+          registerLine((b) => calcBollingerBands(b, p, sd, src).basis, ind.secondaryColor || '#94A3B8', 1, LineStyle.Dashed);
+          registerLine((b) => calcBollingerBands(b, p, sd, src).lower, ind.color, lw, ls);
           break;
         }
         case 'KELTNER': {
-          const kc = calcKeltnerChannels(sourceBars, ind.params.period || 20, ind.params.multiplier || 2, src);
-          addLine(kc.upper, ind.color, lw, ls);
-          addLine(kc.basis, ind.secondaryColor || '#94A3B8', 1, LineStyle.Dashed);
-          addLine(kc.lower, ind.color, lw, ls);
+          const p = ind.params.period || 20;
+          const m = ind.params.multiplier || 2;
+          registerLine((b) => calcKeltnerChannels(b, p, m, src).upper, ind.color, lw, ls);
+          registerLine((b) => calcKeltnerChannels(b, p, m, src).basis, ind.secondaryColor || '#94A3B8', 1, LineStyle.Dashed);
+          registerLine((b) => calcKeltnerChannels(b, p, m, src).lower, ind.color, lw, ls);
           break;
         }
         case 'DONCHIAN': {
-          const dc = calcDonchianChannels(sourceBars, ind.params.period || 20);
-          addLine(dc.upper, ind.color, lw, ls);
-          addLine(dc.basis, '#64748B', 1, LineStyle.Dotted);
-          addLine(dc.lower, ind.color, lw, ls);
+          const p = ind.params.period || 20;
+          registerLine((b) => calcDonchianChannels(b, p).upper, ind.color, lw, ls);
+          registerLine((b) => calcDonchianChannels(b, p).basis, '#64748B', 1, LineStyle.Dotted);
+          registerLine((b) => calcDonchianChannels(b, p).lower, ind.color, lw, ls);
           break;
         }
         case 'PIVOTS': {
@@ -846,8 +907,10 @@ export function ChartPane({
           break;
         }
         case 'MARKET_STRUCTURE': {
-          const smc = detectMarketStructure(sourceBars, ind.params.pivotLen || 5);
+          const pivotLen = ind.params.pivotLen || 5;
+          const smc = detectMarketStructure(sourceBars, pivotLen);
           markers.push(...smc.markers);
+          markerUpdaters.push((b) => detectMarketStructure(b, pivotLen).markers);
           break;
         }
         default:
@@ -862,6 +925,26 @@ export function ChartPane({
           .map((m) => ({ ...m, time: m.time as Time }))
       );
     }
+
+    updateMainChartBarsInPlaceRef.current = (merged: OHLCVBar[]) => {
+      const nextSeriesBars = pane.chartType === 'heikin_ashi' ? toHeikinAshi(merged) : merged;
+      if (pane.chartType === 'line' || pane.chartType === 'area' || pane.chartType === 'baseline') {
+        mainSeries.setData(nextSeriesBars.map((b) => ({ time: b.time as Time, value: b.close })));
+      } else {
+        mainSeries.setData(nextSeriesBars.map((b) => ({ ...b, time: b.time as Time })));
+      }
+      for (const updateOverlay of overlaySeriesUpdaters) {
+        updateOverlay(merged);
+      }
+      if (markerUpdaters.length > 0 && typeof mainSeries.setMarkers === 'function') {
+        const nextMarkers = markerUpdaters.flatMap((fn) => fn(merged));
+        mainSeries.setMarkers(
+          nextMarkers
+            .sort((a, b) => a.time - b.time)
+            .map((m) => ({ ...m, time: m.time as Time }))
+        );
+      }
+    };
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
@@ -961,7 +1044,7 @@ export function ChartPane({
       }
       if (
         vr &&
-        Number(vr.from) <= 120 &&
+        Number(vr.from) <= 180 &&
         hasMoreHistoryRef.current &&
         !loadingOlderRef.current &&
         !replayEndTime
@@ -1002,6 +1085,7 @@ export function ChartPane({
 
     return () => {
       isMounted = false;
+      updateMainChartBarsInPlaceRef.current = null;
       cancelAnimationFrame(rafId1);
       cancelAnimationFrame(rafId2);
       window.clearTimeout(settleTimer);
@@ -1212,18 +1296,17 @@ export function ChartPane({
     if (!range) return;
     const curLen = activeBarsRef.current.length;
     const span = range.to - range.from;
-    const newSpan = Math.max(12, span * factor);
-    const right = range.to;
-    const candidateFrom = right - newSpan;
-    if (factor > 1 && candidateFrom <= 120 && hasMoreHistoryRef.current && !loadingOlderRef.current) {
+    const newSpan = Math.max(8, span * factor);
+    const isAtLiveEdge = curLen > 0 && range.to >= curLen - 3;
+    const newTo = isAtLiveEdge ? range.to : (range.from + range.to) / 2 + newSpan / 2;
+    const newFrom = newTo - newSpan;
+    if (factor > 1 && newFrom <= 180 && hasMoreHistoryRef.current && !loadingOlderRef.current) {
       void loadOlderHistory(false);
     }
-    if (factor > 1 && curLen > 0 && newSpan >= curLen + 6 && !hasMoreHistoryRef.current) {
-      chart.timeScale().fitContent();
-    } else {
-      const clampedFrom = Math.max(-0.5, candidateFrom);
-      chart.timeScale().setVisibleLogicalRange({ from: clampedFrom, to: right });
-    }
+    chart.timeScale().setVisibleLogicalRange({
+      from: newFrom as Logical,
+      to: newTo as Logical,
+    });
     setRenderTick((t) => t + 1);
   };
 
@@ -1418,12 +1501,23 @@ export function ChartPane({
         horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
       },
       rightPriceScale: { borderColor: '#1E293B', textColor: chartAppearance.textColor },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
       timeScale: {
         borderColor: '#1E293B',
         timeVisible: true,
         rightOffset: minimalChrome ? 6 : 8,
         minBarSpacing: 0.08,
-        fixLeftEdge: true,
+        fixLeftEdge: false,
       },
     });
     oscChartRef.current = chart;
@@ -1432,102 +1526,158 @@ export function ChartPane({
     const src = primary.source || 'close';
     const lw = (primary.lineWidth || 2) as 1 | 2 | 3 | 4;
     const ls = toLwLineStyle(primary.lineStyle);
-    let firstOscTime = Infinity;
+    const oscSeriesUpdaters: Array<(b: OHLCVBar[]) => number | undefined> = [];
 
-    const addOscLine = (pts: { time: number; value: number }[], color: string) => {
-      if (pts.length === 0) return;
-      if (pts[0].time < firstOscTime) firstOscTime = pts[0].time;
+    const registerOscLine = (
+      computePts: (b: OHLCVBar[]) => { time: number; value: number }[],
+      color: string
+    ) => {
       const s = chart.addLineSeries({ color, lineWidth: lw, lineStyle: ls });
-      s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+      const initialPts = computePts(sourceBars);
+      if (initialPts.length > 0) {
+        s.setData(initialPts.map((p) => ({ time: p.time as Time, value: p.value })));
+      }
+      oscSeriesUpdaters.push((b) => {
+        const pts = computePts(b);
+        if (pts.length > 0) {
+          s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+          return pts[0].time;
+        }
+        return undefined;
+      });
       return s;
     };
 
     switch (primary.id) {
       case 'RSI': {
-        const s = addOscLine(calcRSI(sourceBars, primary.params.period || 14, src), primary.color);
-        s?.createPriceLine({ price: 70, color: '#EF4444', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'OB' });
-        s?.createPriceLine({ price: 30, color: '#059669', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'OS' });
+        const p = primary.params.period || 14;
+        const s = registerOscLine((b) => calcRSI(b, p, src), primary.color);
+        s.createPriceLine({ price: 70, color: '#EF4444', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'OB' });
+        s.createPriceLine({ price: 30, color: '#059669', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'OS' });
         break;
       }
       case 'MACD': {
-        const m = calcMACD(sourceBars, primary.params.fast || 12, primary.params.slow || 26, primary.params.signal || 9, src);
+        const f = primary.params.fast || 12;
+        const sl = primary.params.slow || 26;
+        const sig = primary.params.signal || 9;
+        const initM = calcMACD(sourceBars, f, sl, sig, src);
         const hist = chart.addHistogramSeries({});
-        hist.setData(m.histogram.map((h) => ({ time: h.time as Time, value: h.value, color: h.color })));
-        addOscLine(m.macdLine, primary.color);
-        addOscLine(m.signalLine, primary.secondaryColor || '#F59E0B');
+        hist.setData(initM.histogram.map((h) => ({ time: h.time as Time, value: h.value, color: h.color })));
+        oscSeriesUpdaters.push((b) => {
+          const m = calcMACD(b, f, sl, sig, src);
+          hist.setData(m.histogram.map((h) => ({ time: h.time as Time, value: h.value, color: h.color })));
+          return m.histogram[0]?.time;
+        });
+        registerOscLine((b) => calcMACD(b, f, sl, sig, src).macdLine, primary.color);
+        registerOscLine((b) => calcMACD(b, f, sl, sig, src).signalLine, primary.secondaryColor || '#F59E0B');
         break;
       }
       case 'STOCH': {
-        const st = calcStochastic(sourceBars, primary.params.k || 14, primary.params.d || 3);
-        addOscLine(st.kLine, primary.color);
-        addOscLine(st.dLine, primary.secondaryColor || '#F59E0B');
+        const k = primary.params.k || 14;
+        const d = primary.params.d || 3;
+        registerOscLine((b) => calcStochastic(b, k, d).kLine, primary.color);
+        registerOscLine((b) => calcStochastic(b, k, d).dLine, primary.secondaryColor || '#F59E0B');
         break;
       }
-      case 'STOCH_RSI':
-        addOscLine(calcStochRSI(sourceBars, primary.params.period || 14), primary.color);
+      case 'STOCH_RSI': {
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcStochRSI(b, p), primary.color);
         break;
-      case 'CCI':
-        addOscLine(calcCCI(sourceBars, primary.params.period || 20), primary.color);
+      }
+      case 'CCI': {
+        const p = primary.params.period || 20;
+        registerOscLine((b) => calcCCI(b, p), primary.color);
         break;
-      case 'ROC':
-        addOscLine(calcROC(sourceBars, primary.params.period || 12, src), primary.color);
+      }
+      case 'ROC': {
+        const p = primary.params.period || 12;
+        registerOscLine((b) => calcROC(b, p, src), primary.color);
         break;
-      case 'WILLIAMS_R':
-        addOscLine(calcWilliamsR(sourceBars, primary.params.period || 14), primary.color);
+      }
+      case 'WILLIAMS_R': {
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcWilliamsR(b, p), primary.color);
         break;
-      case 'MOMENTUM':
-        addOscLine(calcMomentum(sourceBars, primary.params.period || 10, src), primary.color);
+      }
+      case 'MOMENTUM': {
+        const p = primary.params.period || 10;
+        registerOscLine((b) => calcMomentum(b, p, src), primary.color);
         break;
+      }
       case 'ADX': {
-        const adx = calcADX(sourceBars, primary.params.period || 14);
-        addOscLine(adx.adx, primary.color);
-        addOscLine(adx.plusDI, '#00FF00');
-        addOscLine(adx.minusDI, '#FF0000');
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcADX(b, p).adx, primary.color);
+        registerOscLine((b) => calcADX(b, p).plusDI, '#00FF00');
+        registerOscLine((b) => calcADX(b, p).minusDI, '#FF0000');
         break;
       }
       case 'AROON': {
-        const ar = calcAroon(sourceBars, primary.params.period || 14);
-        addOscLine(ar.up, '#00FF00');
-        addOscLine(ar.down, '#FF0000');
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcAroon(b, p).up, '#00FF00');
+        registerOscLine((b) => calcAroon(b, p).down, '#FF0000');
         break;
       }
-      case 'ATR':
-        addOscLine(calcATR(sourceBars, primary.params.period || 14), primary.color);
+      case 'ATR': {
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcATR(b, p), primary.color);
         break;
-      case 'STDDEV':
-        addOscLine(calcStdDev(sourceBars, primary.params.period || 20, src), primary.color);
+      }
+      case 'STDDEV': {
+        const p = primary.params.period || 20;
+        registerOscLine((b) => calcStdDev(b, p, src), primary.color);
         break;
+      }
       case 'OBV':
-        addOscLine(calcOBV(sourceBars), primary.color);
+        registerOscLine((b) => calcOBV(b), primary.color);
         break;
-      case 'MFI':
-        addOscLine(calcMFI(sourceBars, primary.params.period || 14), primary.color);
+      case 'MFI': {
+        const p = primary.params.period || 14;
+        registerOscLine((b) => calcMFI(b, p), primary.color);
         break;
-      case 'CMF':
-        addOscLine(calcCMF(sourceBars, primary.params.period || 20), primary.color);
+      }
+      case 'CMF': {
+        const p = primary.params.period || 20;
+        registerOscLine((b) => calcCMF(b, p), primary.color);
         break;
+      }
       case 'VOLUME': {
-        if (sourceBars.length > 0 && sourceBars[0].time < firstOscTime) {
-          firstOscTime = sourceBars[0].time;
-        }
         const hist = chart.addHistogramSeries({});
-        hist.setData(
-          sourceBars.map((b) => ({
+        const mapVol = (barsList: OHLCVBar[]) =>
+          barsList.map((b) => ({
             time: b.time as Time,
             value: b.volume,
             color: b.close >= b.open ? 'rgba(0,255,0,0.55)' : 'rgba(255,0,0,0.55)',
-          }))
-        );
+          }));
+        hist.setData(mapVol(sourceBars));
+        oscSeriesUpdaters.push((barsList) => {
+          hist.setData(mapVol(barsList));
+          return barsList[0]?.time;
+        });
         break;
       }
     }
 
-    if (Number.isFinite(firstOscTime)) {
-      const idx = sourceBars.findIndex((b) => b.time >= firstOscTime);
+    const recalcOscOffset = (barsList: OHLCVBar[], firstTimes: Array<number | undefined>) => {
+      const valid = firstTimes.filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
+      if (valid.length === 0) {
+        oscOffsetRef.current = 0;
+        return;
+      }
+      const firstOscTime = Math.min(...valid);
+      const idx = barsList.findIndex((b) => b.time >= firstOscTime);
       oscOffsetRef.current = idx >= 0 ? idx : 0;
-    } else {
-      oscOffsetRef.current = 0;
-    }
+    };
+
+    // Initial offset calculation by invoking lightweight first-bar reads on primary series
+    recalcOscOffset(
+      sourceBars,
+      oscSeriesUpdaters.map((fn) => fn(sourceBars))
+    );
+
+    updateOscChartBarsInPlaceRef.current = (merged: OHLCVBar[]) => {
+      const firstTimes = oscSeriesUpdaters.map((fn) => fn(merged));
+      recalcOscOffset(merged, firstTimes);
+    };
 
     const syncOscFromMain = () => {
       const mainVr = chartRef.current?.timeScale().getVisibleLogicalRange();
@@ -1580,6 +1730,7 @@ export function ChartPane({
     syncOscFromMain();
 
     return () => {
+      updateOscChartBarsInPlaceRef.current = null;
       ro.disconnect();
       window.removeEventListener('resize', handleResize);
       chart.remove();

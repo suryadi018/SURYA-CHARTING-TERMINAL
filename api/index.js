@@ -2491,6 +2491,92 @@ function aggregateBars(bars, tf) {
   }
   return out;
 }
+async function fetchDeeperYahooHistory(symbol, timeframe, beforeSec, limit, cacheKey, fallbackSource, fallbackFeedStatus) {
+  const existingCached = historyCache[cacheKey];
+  if (["1D", "1W", "1M"].includes(timeframe) || beforeSec <= 946684800 + 86400 * 7) {
+    return {
+      bars: [],
+      source: fallbackSource,
+      feedStatus: fallbackFeedStatus,
+      lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+      effectiveTimeframe: existingCached?.effectiveTimeframe || timeframe,
+      hasMoreHistory: false
+    };
+  }
+  const instYahoo = getInstrument(symbol);
+  const ageAtCursorDays = (Date.now() / 1e3 - (beforeSec - 86400)) / 86400;
+  let initialDeepTf = resolveHistoricalYahooTimeframe(timeframe, beforeSec - 86400);
+  if (initialDeepTf === timeframe) {
+    initialDeepTf = ageAtCursorDays > 680 ? "1D" : ["1h", "2h", "4h"].includes(timeframe) ? "1D" : "1h";
+  }
+  const candidateTfs = initialDeepTf === "1h" ? ["1h", "1D"] : [initialDeepTf];
+  const minYahooIntraday1h = Math.floor(Date.now() / 1e3 - 725 * 86400);
+  const period2 = Math.floor(beforeSec - 1);
+  for (const deeperTf of candidateTfs) {
+    try {
+      const { interval: deepInterval } = mapTimeframeToYahoo(deeperTf);
+      const period1 = deeperTf === "1h" ? Math.max(minYahooIntraday1h, period2 - 365 * 86400) : Math.max(946684800, period2 - 15 * 365 * 86400);
+      if (period2 <= period1 + 86400) continue;
+      const deeperUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(instYahoo.yahooSymbol)}?interval=${deepInterval}&period1=${period1}&period2=${period2}`;
+      const deepData = await fetchJsonWithTimeout(deeperUrl, 9e3);
+      const deepResult = deepData?.chart?.result?.[0];
+      const deepTs = deepResult?.timestamp || [];
+      const deepQuote = deepResult?.indicators?.quote?.[0];
+      if (!deepQuote || deepTs.length === 0) continue;
+      const stableBasis = instYahoo.swissquoteSymbol ? futuresBasisCache[symbol]?.basis || 0 : 0;
+      const deepBars = [];
+      for (let i = 0; i < deepTs.length; i++) {
+        const t = deepTs[i];
+        if (t >= beforeSec) continue;
+        const o = deepQuote.open?.[i];
+        const h = deepQuote.high?.[i];
+        const l = deepQuote.low?.[i];
+        const c = deepQuote.close?.[i];
+        const v = deepQuote.volume?.[i] ?? 0;
+        if (o == null || h == null || l == null || c == null) continue;
+        deepBars.push({
+          time: t,
+          open: Number((Number(o) + stableBasis).toFixed(instYahoo.decimals)),
+          high: Number((Number(h) + stableBasis).toFixed(instYahoo.decimals)),
+          low: Number((Number(l) + stableBasis).toFixed(instYahoo.decimals)),
+          close: Number((Number(c) + stableBasis).toFixed(instYahoo.decimals)),
+          volume: Number(v)
+        });
+      }
+      if (deepBars.length > 0) {
+        const mergedMap = /* @__PURE__ */ new Map();
+        for (const b of [...deepBars, ...existingCached?.bars || []]) mergedMap.set(b.time, b);
+        const combined = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
+        setBoundedHistoryCache(cacheKey, {
+          bars: combined,
+          source: existingCached?.source || fallbackSource,
+          feedStatus: existingCached?.feedStatus || fallbackFeedStatus,
+          fetchedAt: existingCached?.fetchedAt || Date.now(),
+          cutoffIndex: existingCached?.cutoffIndex,
+          effectiveTimeframe: existingCached?.effectiveTimeframe || timeframe
+        });
+        const slicedDeep = deepBars.slice(-limit);
+        return {
+          bars: slicedDeep,
+          source: `${fallbackSource} (${deeperTf})`,
+          feedStatus: fallbackFeedStatus,
+          lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+          effectiveTimeframe: existingCached?.effectiveTimeframe || timeframe,
+          hasMoreHistory: period1 > 946684800 + 86400 * 30
+        };
+      }
+    } catch {
+    }
+  }
+  return {
+    bars: [],
+    source: fallbackSource,
+    feedStatus: fallbackFeedStatus,
+    lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+    effectiveTimeframe: existingCached?.effectiveTimeframe || timeframe,
+    hasMoreHistory: false
+  };
+}
 async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, beforeSec) {
   const hasReplayTarget = typeof endTimeSec === "number" && Number.isFinite(endTimeSec) && endTimeSec > 0;
   const hasBeforeCursor = !hasReplayTarget && typeof beforeSec === "number" && Number.isFinite(beforeSec) && beforeSec > 0;
@@ -2507,18 +2593,19 @@ async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, be
         feedStatus: cached.feedStatus,
         lastUpdated: new Date(cached.fetchedAt).toISOString(),
         effectiveTimeframe: cached.effectiveTimeframe,
-        hasMoreHistory: olderInCache.length > slicedOlder.length || Boolean(getInstrument(symbol).binanceSymbol)
+        hasMoreHistory: olderInCache.length > slicedOlder.length || Boolean(getInstrument(symbol).binanceSymbol) || !["1D", "1W", "1M"].includes(timeframe) && (olderInCache[0]?.time || beforeSec) > 946684800 + 86400 * 30
       };
     }
     if (!getInstrument(symbol).binanceSymbol) {
-      return {
-        bars: [],
-        source: cached.source,
-        feedStatus: cached.feedStatus,
-        lastUpdated: new Date(cached.fetchedAt).toISOString(),
-        effectiveTimeframe: cached.effectiveTimeframe,
-        hasMoreHistory: false
-      };
+      return fetchDeeperYahooHistory(
+        symbol,
+        timeframe,
+        beforeSec,
+        limit,
+        cacheKey,
+        cached.source,
+        cached.feedStatus
+      );
     }
   }
   if (!hasBeforeCursor && cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
@@ -2530,7 +2617,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, be
       lastUpdated: new Date(cached.fetchedAt).toISOString(),
       cutoffIndex: cached.cutoffIndex,
       effectiveTimeframe: cached.effectiveTimeframe,
-      hasMoreHistory: hasReplayTarget ? false : cached.bars.length > sliced.length || Boolean(getInstrument(symbol).binanceSymbol) && sliced.length >= 1e3
+      hasMoreHistory: hasReplayTarget ? false : cached.bars.length > sliced.length || Boolean(getInstrument(symbol).binanceSymbol) && sliced.length >= 1e3 || !getInstrument(symbol).binanceSymbol && !["1D", "1W", "1M"].includes(timeframe) && (sliced[0]?.time || Date.now() / 1e3) > 946684800 + 86400 * 30
     };
   }
   const inst = getInstrument(symbol);
@@ -2766,6 +2853,17 @@ async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, be
     });
     if (hasBeforeCursor) {
       const older = fullAligned.filter((b) => b.time < beforeSec);
+      if (older.length === 0) {
+        return fetchDeeperYahooHistory(
+          symbol,
+          timeframe,
+          beforeSec,
+          limit,
+          cacheKey,
+          sourceLabel,
+          feedStatus
+        );
+      }
       const slicedOlder = older.slice(-limit);
       return {
         bars: slicedOlder,
@@ -2773,7 +2871,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, be
         feedStatus,
         lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
         effectiveTimeframe: effectiveTf,
-        hasMoreHistory: older.length > slicedOlder.length
+        hasMoreHistory: older.length > slicedOlder.length || !["1D", "1W", "1M"].includes(timeframe) && (slicedOlder[0]?.time || beforeSec) > 946684800 + 86400 * 30
       };
     }
     const sliced = hasReplayTarget ? fullAligned : fullAligned.slice(-limit);
@@ -2784,7 +2882,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, be
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf,
-      hasMoreHistory: hasReplayTarget ? false : fullAligned.length > sliced.length
+      hasMoreHistory: hasReplayTarget ? false : fullAligned.length > sliced.length || !["1D", "1W", "1M"].includes(timeframe) && (sliced[0]?.time || Date.now() / 1e3) > 946684800 + 86400 * 30
     };
   } catch (err) {
     if (cached) {
