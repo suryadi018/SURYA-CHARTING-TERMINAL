@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
+  calculatePortfolioSummary,
   calculatePositionPnL,
   calculateRiskReward,
   computeDefaultOrderLevels,
@@ -65,8 +66,12 @@ export function ChartTradeTicket({
   onSaveEditPosition,
   onClosePositionNow,
 }: ChartTradeTicketProps) {
-  const { mt5Config, mt5Telemetry, setNav } = useTerminal();
+  const { mt5Config, mt5Telemetry, positions, quotes, setNav } = useTerminal();
   const mt5Active = Boolean(mt5Config.enabled && mt5Config.hasKey);
+  const portfolioSummary = useMemo(
+    () => calculatePortfolioSummary(positions, quotes, 100000),
+    [positions, quotes]
+  );
   const inst = getInstrument(symbol);
   const marketForSide = (s: 'LONG' | 'SHORT') =>
     s === 'LONG' ? askPrice || bidPrice : bidPrice || askPrice;
@@ -252,14 +257,14 @@ export function ChartTradeTicket({
       aria-label={editingPosition ? `Edit SL/TP ${symbol}` : `Order Entry ${symbol}`}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="fixed inset-x-3 bottom-16 sm:bottom-auto sm:inset-x-auto sm:absolute sm:top-12 sm:right-3 z-50 sm:w-[310px] max-h-[78vh] overflow-y-auto bg-[#131722]/98 border border-slate-700 rounded-xl sm:rounded-lg shadow-2xl p-3.5 text-xs space-y-3"
+      className="fixed inset-x-3 bottom-16 sm:bottom-auto sm:inset-x-auto sm:absolute sm:top-14 sm:right-3 z-50 sm:w-[360px] max-h-[80vh] overflow-y-auto bg-[#131722]/98 border border-slate-600 rounded-xl shadow-2xl p-4 text-xs sm:text-sm space-y-3"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
         <div>
-          <div className="font-mono font-bold text-slate-100 text-sm">
+          <div className="font-mono font-bold text-slate-100 text-sm sm:text-base">
             {editingPosition ? `Atur SL / TP · ${symbol}` : `Order Entry · ${symbol}`}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[11px] text-slate-400">
             Otomatis tercatat di Portfolio &amp; Rekap Hari Ini
           </div>
         </div>
@@ -267,34 +272,32 @@ export function ChartTradeTicket({
           type="button"
           aria-label="Tutup panel order"
           onClick={onClose}
-          className="text-slate-400 hover:text-white p-1"
+          className="text-slate-400 hover:text-white p-1.5"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Compact MT5 Auto-Sync Status Bar */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#0D131F] border border-slate-800/90 text-[10px]">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Live MT5 / Equity Status Bar */}
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0D131F] border border-slate-700/90 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            className={`w-2 h-2 rounded-full shrink-0 ${
               mt5Active
                 ? mt5Telemetry.connected
-                  ? 'bg-emerald-400'
+                  ? 'bg-emerald-400 animate-pulse'
                   : 'bg-amber-400'
                 : 'bg-slate-600'
             }`}
           />
-          <span className="truncate text-slate-300 font-mono tabular-nums">
-            {mt5Active
-              ? mt5Telemetry.connected && mt5Telemetry.equity !== undefined
-                ? `MT5 Eq ${mt5Telemetry.currency || '$'} ${mt5Telemetry.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${
-                    mt5Telemetry.floatingProfit !== undefined
-                      ? ` (${mt5Telemetry.floatingProfit >= 0 ? '+' : '-'}${Math.abs(mt5Telemetry.floatingProfit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
-                      : ''
-                  }`
-                : `MT5 Auto-Sync · ${mt5Config.mt5Login}`
-              : 'MT5 Auto-Sync belum aktif'}
+          <span className="truncate text-slate-200 font-mono font-semibold tabular-nums">
+            {mt5Active && mt5Telemetry.connected && mt5Telemetry.equity !== undefined
+              ? `MT5 Eq ${mt5Telemetry.currency || '$'} ${mt5Telemetry.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${
+                  mt5Telemetry.floatingProfit !== undefined
+                    ? ` (${mt5Telemetry.floatingProfit >= 0 ? '+' : '-'}${Math.abs(mt5Telemetry.floatingProfit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+                    : ''
+                }`
+              : `Equity $ ${(100000 + portfolioSummary.netPnL).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${portfolioSummary.totalUnrealizedPnL >= 0 ? '+' : '-'}$${Math.abs(portfolioSummary.totalUnrealizedPnL).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`}
           </span>
         </div>
         <button
@@ -311,31 +314,31 @@ export function ChartTradeTicket({
       </div>
 
       {/* Direction Selector */}
-      <div className="grid grid-cols-2 gap-1.5">
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           disabled={Boolean(editingPosition)}
           onClick={() => handleSwitchSide('LONG')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded font-mono font-bold border transition-colors ${
+          className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg font-mono text-xs sm:text-sm font-bold border-2 transition-colors ${
             side === 'LONG'
-              ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
-              : 'bg-[#0D131F] border-slate-800 text-slate-400 hover:text-slate-200'
+              ? 'bg-emerald-600/30 border-emerald-500 text-emerald-200 shadow-sm'
+              : 'bg-[#0D131F] border-slate-700 text-slate-400 hover:text-slate-200'
           } ${editingPosition ? 'opacity-75 cursor-default' : ''}`}
         >
-          <TrendingUp className="w-3.5 h-3.5" />
+          <TrendingUp className="w-4 h-4" />
           BUY / LONG
         </button>
         <button
           type="button"
           disabled={Boolean(editingPosition)}
           onClick={() => handleSwitchSide('SHORT')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded font-mono font-bold border transition-colors ${
+          className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg font-mono text-xs sm:text-sm font-bold border-2 transition-colors ${
             side === 'SHORT'
-              ? 'bg-rose-600/25 border-rose-500 text-rose-300'
-              : 'bg-[#0D131F] border-slate-800 text-slate-400 hover:text-slate-200'
+              ? 'bg-rose-600/30 border-rose-500 text-rose-200 shadow-sm'
+              : 'bg-[#0D131F] border-slate-700 text-slate-400 hover:text-slate-200'
           } ${editingPosition ? 'opacity-75 cursor-default' : ''}`}
         >
-          <TrendingDown className="w-3.5 h-3.5" />
+          <TrendingDown className="w-4 h-4" />
           SELL / SHORT
         </button>
       </div>
@@ -483,7 +486,7 @@ export function ChartTradeTicket({
           <button
             type="submit"
             disabled={submitting}
-            className={`w-full py-2 rounded font-semibold text-xs transition-colors ${
+            className={`w-full py-2.5 rounded-lg font-bold text-xs sm:text-sm transition-colors shadow-md ${
               editingPosition
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                 : side === 'LONG'

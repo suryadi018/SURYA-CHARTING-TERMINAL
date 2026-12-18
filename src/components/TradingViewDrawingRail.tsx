@@ -231,15 +231,15 @@ export function TradingViewDrawingRail({
     }
   };
 
-  const railBtnClass = compact ? 'w-7 h-6' : 'w-8 h-7 sm:w-9 sm:h-8';
-  const utilityBtnClass = compact ? 'w-7 h-6' : 'w-9 h-8';
+  const railBtnClass = compact ? 'w-9 h-9' : 'w-10 h-9 sm:w-11 sm:h-10';
+  const utilityBtnClass = compact ? 'w-9 h-9' : 'w-10 h-9 sm:w-11 sm:h-10';
 
   return (
     <aside
       ref={railRef}
       aria-label="TradingView drawing tools"
-      className={`relative z-50 flex flex-col items-center bg-[#0A0D14] shrink-0 select-none ${
-        compact ? 'gap-0 py-1 px-0.5' : 'gap-0.5 py-1.5 px-1'
+      className={`relative z-50 flex flex-col items-center bg-[#0A0D14] shrink-0 select-none overflow-y-auto no-scrollbar ${
+        compact ? 'gap-0.5 py-1.5 px-1' : 'gap-1 py-2 px-1.5'
       } ${
         edgeToEdge
           ? 'h-full border-r border-slate-800/80 rounded-none justify-start'
@@ -277,9 +277,9 @@ export function TradingViewDrawingRail({
                   e.stopPropagation();
                   setOpenGroup((prev) => (prev === grp.groupId ? null : grp.groupId));
                 }}
-                className="absolute -right-1 bottom-0.5 w-3.5 h-3.5 flex items-center justify-center text-slate-500 hover:text-slate-100 opacity-80 hover:opacity-100"
+                className="absolute -right-1 bottom-0.5 w-4 h-4 flex items-center justify-center text-slate-400 hover:text-slate-100 opacity-90 hover:opacity-100"
               >
-                <ChevronRight className="w-2.5 h-2.5" />
+                <ChevronRight className="w-3 h-3" />
               </button>
 
               {/* Nested TradingView Popover Drawer */}
@@ -287,19 +287,19 @@ export function TradingViewDrawingRail({
                 <div
                   role="menu"
                   aria-label={grp.label}
-                  className="absolute left-11 top-0 z-50 w-72 bg-[#1E222D] border border-slate-700/90 rounded-md shadow-2xl py-1.5"
+                  className="absolute left-12 top-0 z-50 w-76 bg-[#1E222D] border border-slate-700/90 rounded-md shadow-2xl py-2"
                 >
-                  <div className="px-3 py-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400 border-b border-slate-700/60 mb-1">
+                  <div className="px-3.5 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-slate-400 border-b border-slate-700/60 mb-1">
                     {grp.label}
                   </div>
-                  <div className="max-h-72 overflow-y-auto">
+                  <div className="max-h-80 overflow-y-auto">
                     {grp.items.map((item) => {
                       const selected = activeTool === item.id;
                       const isFav = favoriteTools.includes(item.id);
                       return (
                         <div
                           key={item.id}
-                          className={`flex items-center justify-between pr-1.5 transition-colors ${
+                          className={`flex items-center justify-between pr-2 transition-colors ${
                             selected ? 'bg-[#2962FF]/20' : 'hover:bg-[#2A2E39]'
                           }`}
                         >
@@ -311,8 +311,8 @@ export function TradingViewDrawingRail({
                               onSelectTool(item.id);
                               setOpenGroup(null);
                             }}
-                            className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-left ${
-                              selected ? 'text-[#60A5FA] font-medium' : 'text-slate-200'
+                            className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3.5 py-2 text-xs sm:text-[13px] text-left ${
+                              selected ? 'text-[#60A5FA] font-semibold' : 'text-slate-200'
                             }`}
                           >
                             <span className="flex items-center gap-2.5 min-w-0">

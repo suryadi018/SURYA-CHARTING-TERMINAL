@@ -3444,7 +3444,7 @@
         "slippagePoints": 30,
         "executionMode": "BRIDGE_EA",
         "metaApiAccountId": "",
-        "updatedAt": "2026-12-18T17:10:18.809Z"
+        "updatedAt": "2026-12-18T17:35:32.796Z"
       },
       "mt5Telemetry": {
         "connected": false,
@@ -3452,6 +3452,298 @@
         "metaApiConfigured": false
       },
       "mt5Orders": [
+        {
+          "id": "mt5o_1797615332771_4s05b7",
+          "requestId": "req_test_dedup_1797615332768",
+          "positionId": "pos_latency_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2665,
+          "stopLoss": 2650,
+          "takeProfit": 2690,
+          "status": "EXECUTED",
+          "mt5Ticket": 99442211,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "clientClickedAt": "2026-12-18T17:35:32.648Z",
+            "backendReceivedAt": "2026-12-18T17:35:32.770Z",
+            "queuedAt": "2026-12-18T17:35:32.771Z",
+            "mt5ReceivedAt": "2026-12-18T17:35:32.784Z",
+            "brokerConfirmedAt": "2026-12-18T17:35:32.791Z"
+          },
+          "latency": {
+            "webToBackendMs": 122,
+            "backendToMt5Ms": 14,
+            "totalToMt5Ms": 136,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 7
+          },
+          "createdAt": "2026-12-18T17:35:32.771Z",
+          "updatedAt": "2026-12-18T17:35:32.791Z",
+          "executedPrice": 2665.2
+        },
+        {
+          "id": "mt5o_1797615332762_kyv602",
+          "requestId": "req_1797615332762_rmu1c7",
+          "positionId": "mt5t_88112233",
+          "mt5Login": "99887766",
+          "action": "CLOSE",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.0899,
+          "stopLoss": 0,
+          "takeProfit": 0,
+          "status": "SENT",
+          "mt5Ticket": 88112233,
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:35:32.761Z",
+            "queuedAt": "2026-12-18T17:35:32.762Z",
+            "mt5ReceivedAt": "2026-12-18T17:35:32.784Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 23,
+            "totalToMt5Ms": 23,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:35:32.762Z",
+          "updatedAt": "2026-12-18T17:35:32.784Z"
+        },
+        {
+          "id": "mt5o_1797615332751_ng6ybo",
+          "requestId": "req_1797615332751_oav3m4",
+          "positionId": "pos_batch_2",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "lotSize": 0.1,
+          "entryPrice": 2660,
+          "stopLoss": 2675,
+          "takeProfit": 2630,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:35:32.751Z",
+            "queuedAt": "2026-12-18T17:35:32.751Z",
+            "mt5ReceivedAt": "2026-12-18T17:35:32.756Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 5,
+            "totalToMt5Ms": 5,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:35:32.751Z",
+          "updatedAt": "2026-12-18T17:35:32.756Z"
+        },
+        {
+          "id": "mt5o_1797615332747_qmthvp",
+          "requestId": "req_1797615332747_2bf2hp",
+          "positionId": "pos_batch_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.085,
+          "stopLoss": 1.08,
+          "takeProfit": 1.095,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:35:32.747Z",
+            "queuedAt": "2026-12-18T17:35:32.747Z",
+            "mt5ReceivedAt": "2026-12-18T17:35:32.756Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 9,
+            "totalToMt5Ms": 9,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:35:32.747Z",
+          "updatedAt": "2026-12-18T17:35:32.756Z"
+        },
+        {
+          "id": "mt5o_1797615332644_2iw0ln",
+          "requestId": "req_1797615332644_satn4t",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:35:32.643Z",
+            "queuedAt": "2026-12-18T17:35:32.644Z",
+            "mt5ReceivedAt": "2026-12-18T17:35:32.710Z",
+            "brokerConfirmedAt": "2026-12-18T17:35:32.732Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 67,
+            "totalToMt5Ms": 67,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 22
+          },
+          "createdAt": "2026-12-18T17:35:32.644Z",
+          "updatedAt": "2026-12-18T17:35:32.732Z",
+          "executedPrice": 2645.6
+        },
+        {
+          "id": "mt5o_1797615283531_6u17ps",
+          "requestId": "req_test_dedup_1797615283530",
+          "positionId": "pos_latency_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2665,
+          "stopLoss": 2650,
+          "takeProfit": 2690,
+          "status": "EXECUTED",
+          "mt5Ticket": 99442211,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "clientClickedAt": "2026-12-18T17:34:43.410Z",
+            "backendReceivedAt": "2026-12-18T17:34:43.531Z",
+            "queuedAt": "2026-12-18T17:34:43.531Z",
+            "mt5ReceivedAt": "2026-12-18T17:34:43.540Z",
+            "brokerConfirmedAt": "2026-12-18T17:34:43.545Z"
+          },
+          "latency": {
+            "webToBackendMs": 121,
+            "backendToMt5Ms": 9,
+            "totalToMt5Ms": 130,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 5
+          },
+          "createdAt": "2026-12-18T17:34:43.531Z",
+          "updatedAt": "2026-12-18T17:34:43.545Z",
+          "executedPrice": 2665.2
+        },
+        {
+          "id": "mt5o_1797615283524_9jm1sd",
+          "requestId": "req_1797615283524_3w8v21",
+          "positionId": "mt5t_88112233",
+          "mt5Login": "99887766",
+          "action": "CLOSE",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.0899,
+          "stopLoss": 0,
+          "takeProfit": 0,
+          "status": "SENT",
+          "mt5Ticket": 88112233,
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:34:43.524Z",
+            "queuedAt": "2026-12-18T17:34:43.524Z",
+            "mt5ReceivedAt": "2026-12-18T17:34:43.540Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 16,
+            "totalToMt5Ms": 16,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:34:43.524Z",
+          "updatedAt": "2026-12-18T17:34:43.540Z"
+        },
+        {
+          "id": "mt5o_1797615283512_rbhbvo",
+          "requestId": "req_1797615283512_lyefwz",
+          "positionId": "pos_batch_2",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "lotSize": 0.1,
+          "entryPrice": 2660,
+          "stopLoss": 2675,
+          "takeProfit": 2630,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:34:43.512Z",
+            "queuedAt": "2026-12-18T17:34:43.512Z",
+            "mt5ReceivedAt": "2026-12-18T17:34:43.518Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 6,
+            "totalToMt5Ms": 6,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:34:43.512Z",
+          "updatedAt": "2026-12-18T17:34:43.518Z"
+        },
+        {
+          "id": "mt5o_1797615283506_4tbsyt",
+          "requestId": "req_1797615283506_f90d89",
+          "positionId": "pos_batch_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.085,
+          "stopLoss": 1.08,
+          "takeProfit": 1.095,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:34:43.506Z",
+            "queuedAt": "2026-12-18T17:34:43.506Z",
+            "mt5ReceivedAt": "2026-12-18T17:34:43.518Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 12,
+            "totalToMt5Ms": 12,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-18T17:34:43.506Z",
+          "updatedAt": "2026-12-18T17:34:43.518Z"
+        },
+        {
+          "id": "mt5o_1797615283414_9qy7wn",
+          "requestId": "req_1797615283414_jedr79",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-18T17:34:43.413Z",
+            "queuedAt": "2026-12-18T17:34:43.414Z",
+            "mt5ReceivedAt": "2026-12-18T17:34:43.472Z",
+            "brokerConfirmedAt": "2026-12-18T17:34:43.491Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 59,
+            "totalToMt5Ms": 59,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 19
+          },
+          "createdAt": "2026-12-18T17:34:43.414Z",
+          "updatedAt": "2026-12-18T17:34:43.491Z",
+          "executedPrice": 2645.6
+        },
         {
           "id": "mt5o_1797613818780_g374gf",
           "requestId": "req_test_dedup_1797613818775",
@@ -4648,5 +4940,5 @@
       ]
     }
   },
-  "mt5BrowserActiveAt": 1797613818791
+  "mt5BrowserActiveAt": 1797615332780
 }

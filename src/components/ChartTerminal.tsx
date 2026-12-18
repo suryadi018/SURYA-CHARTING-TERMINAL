@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { reorderDrawingZOrder } from '../lib/drawingUtils';
+import { calculatePortfolioSummary } from '../lib/analytics';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../lib/indicators';
 import { getInstrument, INSTRUMENTS } from '../lib/instruments';
 import { buildPanesForGrid, useTerminal } from '../context/TerminalContext';
@@ -66,8 +67,20 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
     alerts,
     saveAlerts,
     quotes,
+    positions,
+    mt5Config,
+    mt5Telemetry,
     pushNotification,
   } = useTerminal();
+
+  const portfolioSummary = calculatePortfolioSummary(positions, quotes, 100000);
+  const portfolioEquity = 100000 + portfolioSummary.netPnL;
+  const useMt5Eq = Boolean(
+    mt5Config.enabled && mt5Config.hasKey && mt5Telemetry.connected && mt5Telemetry.equity !== undefined
+  );
+  const liveEquityVal = useMt5Eq ? (mt5Telemetry.equity as number) : portfolioEquity;
+  const liveEquityFloat = useMt5Eq ? mt5Telemetry.floatingProfit : portfolioSummary.totalUnrealizedPnL;
+  const liveEquityCurr = useMt5Eq ? mt5Telemetry.currency || '$' : '$';
 
   const [selectedPaneIdx, setSelectedPaneIdx] = useState(0);
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
@@ -507,28 +520,24 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
         </div>
       )}
 
-      {/* Top Management Bar (ultra-slim single bar in enlarged/fullscreen mode so candlesticks get maximum space) */}
+      {/* Top Management Bar (keeps Pair selector, Tools & Live Equity large & clear even in fullscreen) */}
       {!(fullscreen && zenMode) && (
         <div
-          className={`shrink-0 flex items-center justify-between gap-1.5 bg-[#0A0E17] border-slate-800/90 ${
+          className={`shrink-0 flex items-center justify-between gap-2 bg-[#0A0E17] border-slate-800/90 ${
             isEnlarged
-              ? 'px-2 py-0.5 border-b rounded-none overflow-x-auto no-scrollbar min-h-[32px]'
-              : 'flex-wrap border rounded-lg px-2 sm:px-3 py-1.5'
+              ? 'px-3 py-1.5 border-b rounded-none overflow-x-auto no-scrollbar min-h-[46px]'
+              : 'flex-wrap border rounded-lg px-2.5 sm:px-3.5 py-2'
           }`}
         >
-          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
             {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
-            <label className="text-xs text-slate-400 flex items-center gap-1.5 min-w-0">
-              {!isEnlarged && <span className="shrink-0 hidden sm:inline">Pair</span>}
+            <label className="text-xs sm:text-sm text-slate-300 flex items-center gap-2 min-w-0">
+              <span className="shrink-0 hidden lg:inline font-semibold text-slate-400">Pair</span>
               <select
                 aria-label="Select chart instrument"
                 value={activePane.symbol}
                 onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
-                className={`${
-                  isEnlarged
-                    ? 'w-24 sm:w-auto max-w-[140px] sm:max-w-[180px] text-[11px] px-1.5 py-0.5'
-                    : 'w-28 sm:w-auto max-w-[160px] sm:max-w-[230px] text-xs px-2 py-1'
-                } truncate bg-[#131B2B] border border-slate-700 text-slate-100 font-mono font-semibold rounded focus:outline-none focus:border-amber-500`}
+                className="w-40 sm:w-auto min-w-[165px] sm:min-w-[225px] max-w-[270px] text-xs sm:text-sm px-3 py-1.5 truncate bg-[#131B2B] border border-slate-600 text-slate-100 font-mono font-bold rounded-md focus:outline-none focus:border-amber-500 shadow-sm cursor-pointer"
               >
                 {(
                   [
@@ -555,14 +564,14 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
             <button
               type="button"
               onClick={() => setMobileRailOpen((o) => !o)}
-              className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border shrink-0 ${
+              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border shrink-0 ${
                 mobileRailOpen
-                  ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300 font-semibold'
-                  : 'bg-[#131B2B] border-slate-700 text-slate-200'
+                  ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300'
+                  : 'bg-[#131B2B] border-slate-600 text-slate-100'
               }`}
               title="Toggle Drawing Tools"
             >
-              <PenTool className="w-3 h-3" />
+              <PenTool className="w-4 h-4" />
               <span>Tools</span>
             </button>
 
@@ -572,14 +581,14 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
                 type="button"
                 aria-label={showDrawingRail ? 'Hide drawing tools rail' : 'Show drawing tools rail'}
                 onClick={() => setShowDrawingRail((v) => !v)}
-                className={`hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border shrink-0 transition-colors ${
+                className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md border shrink-0 transition-colors ${
                   showDrawingRail
-                    ? 'bg-[#2962FF]/15 border-[#2962FF]/50 text-blue-300'
-                    : 'bg-[#131B2B] border-slate-700 text-slate-400 hover:text-slate-100'
+                    ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300'
+                    : 'bg-[#131B2B] border-slate-600 text-slate-300 hover:text-slate-100'
                 }`}
-                title={showDrawingRail ? 'Sembunyikan Toolbar Gambar agar chart makin lebar' : 'Tampilkan Toolbar Gambar'}
+                title={showDrawingRail ? 'Sembunyikan Toolbar Gambar' : 'Tampilkan Toolbar Gambar'}
               >
-                <PenTool className="w-3 h-3" />
+                <PenTool className="w-4 h-4" />
                 <span>{showDrawingRail ? 'Tools' : 'Show Tools'}</span>
               </button>
             )}
@@ -654,13 +663,42 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
           {fullscreen && !zenMode && (
             <div
               data-testid="chart-fullscreen-center-brand"
-              className="hidden xl:flex items-center justify-center shrink-0 px-2"
+              className="hidden 2xl:flex items-center justify-center shrink-0 px-2"
             >
               <SbtLogo centered compact />
             </div>
           )}
 
-          <div className="flex items-center gap-1 shrink-0 ml-auto">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {fullscreen && (
+              <div
+                data-testid="chart-fullscreen-live-equity"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/50 text-xs sm:text-sm font-mono font-bold tabular-nums text-emerald-300 whitespace-nowrap"
+                title={useMt5Eq ? 'MT5 Live Equity Real-Time' : 'Portfolio Live Equity Real-Time'}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="text-[10px] sm:text-xs font-semibold uppercase text-emerald-400">
+                  {useMt5Eq ? 'MT5 Eq' : 'Equity'}
+                </span>
+                <span className="text-slate-100">
+                  {liveEquityCurr}{' '}
+                  {liveEquityVal.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+                {liveEquityFloat !== undefined && (
+                  <span className={`hidden lg:inline text-xs ${liveEquityFloat >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    ({liveEquityFloat >= 0 ? '+' : '-'}
+                    {Math.abs(liveEquityFloat).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                    )
+                  </span>
+                )}
+              </div>
+            )}
             <select
               aria-label="Load saved chart template"
               value={activeLayout.id}
@@ -932,7 +970,7 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
                 setSelectedDrawingId(null);
               }}
               edgeToEdge={isEnlarged}
-              compact={isEnlarged}
+              compact={activeLayout.panes.length > 1}
             />
           </div>
         )}
