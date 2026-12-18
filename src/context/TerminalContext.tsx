@@ -23,6 +23,7 @@ import {
   type CloudWorkspaceSnapshot,
 } from '../lib/firebaseSync';
 import { safeParseJson } from '../lib/safeJson';
+import { generateOrderRequestId } from '../lib/executionMetrics';
 import type {
   AppNotification,
   ChartAppearance,
@@ -116,7 +117,10 @@ interface TerminalContextValue {
   drawings: DrawingObject[];
   saveDrawings: (next: DrawingObject[]) => Promise<void>;
   positions: PortfolioPosition[];
-  savePositions: (next: PortfolioPosition[]) => Promise<void>;
+  savePositions: (
+    next: PortfolioPosition[],
+    meta?: { clientClickedAt?: string; requestId?: string }
+  ) => Promise<void>;
   chatThreads: ChatThread[];
   saveChatThread: (thread: ChatThread) => Promise<void>;
   setChatThreadsState: React.Dispatch<React.SetStateAction<ChatThread[]>>;
@@ -174,6 +178,8 @@ interface TerminalContextValue {
     stopLoss: number;
     takeProfit: number;
     mt5Ticket?: number;
+    requestId?: string;
+    clientClickedAt?: string;
   }) => Promise<Mt5OrderCommand | null>;
 
   apiFetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -444,7 +450,12 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }
   }, [apiFetch]);
 
+  const quotesInFlightRef = useRef(false);
+  const newsInFlightRef = useRef(false);
+
   const refreshMarketQuotes = useCallback(async () => {
+    if (quotesInFlightRef.current) return;
+    quotesInFlightRef.current = true;
     try {
       const res = await apiFetch('/api/market/quotes');
       const data = await safeParseJson(res);
@@ -458,12 +469,15 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Market feed error');
     } finally {
+      quotesInFlightRef.current = false;
       setQuotesLoading(false);
     }
   }, [apiFetch]);
 
   const refreshNews = useCallback(
     async (force = false, silent = false) => {
+      if (!force && newsInFlightRef.current) return;
+      newsInFlightRef.current = true;
       if (!silent) setNewsLoading(true);
       try {
         const res = await apiFetch(`/api/news${force ? '?refresh=1' : ''}`);
@@ -477,6 +491,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           setErrorBanner(err instanceof Error ? err.message : 'Macro Radar feed error');
         }
       } finally {
+        newsInFlightRef.current = false;
         if (!silent) setNewsLoading(false);
       }
     },
@@ -899,7 +914,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         failedAttempts += 1;
         // On serverless hosts like Vercel, WS upgrades aren't supported; back off cleanly while 1s HTTP polling stays live
         if (!disposed && (wasEverConnected || failedAttempts < 2)) {
-          reconnectTimer = setTimeout(connect, wasEverConnected ? 3000 : 8000);
+          const baseDelay = wasEverConnected
+            ? Math.min(30_000, 1500 * 2 ** Math.min(failedAttempts - 1, 4))
+            : 8000;
+          const jitter = Math.round(Math.random() * 600);
+          reconnectTimer = setTimeout(connect, baseDelay + jitter);
         }
       };
       ws.onerror = () => setWsConnected(false);
@@ -1289,7 +1308,20 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       }
       if (Array.isArray(data?.orders)) {
         const prevMap = new Map(mt5OrdersRef.current.map((o) => [o.id, o]));
-        const incoming = data.orders as Mt5OrderCommand[];
+        const nowWebIso = new Date().toISOString();
+        const incoming = (data.orders as Mt5OrderCommand[]).map((o) => {
+          const old = prevMap.get(o.id);
+          const terminalState = o.status === 'EXECUTED' || o.status === 'FAILED';
+          if (!terminalState) return o;
+          const webUpdatedAt = old?.timestamps?.webUpdatedAt || o.timestamps?.webUpdatedAt || nowWebIso;
+          return {
+            ...o,
+            timestamps: {
+              ...(o.timestamps || {}),
+              webUpdatedAt,
+            },
+          };
+        });
         const uid = firebaseUidRef.current;
         for (const o of incoming) {
           const old = prevMap.get(o.id);
@@ -1434,6 +1466,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }
   }, [apiFetch]);
 
+  const inFlightMt5RequestsRef = useRef<Set<string>>(new Set());
+
   const dispatchMt5Order = useCallback(
     async (payload: {
       positionId: string;
@@ -1445,97 +1479,116 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       stopLoss: number;
       takeProfit: number;
       mt5Ticket?: number;
+      requestId?: string;
+      clientClickedAt?: string;
     }): Promise<Mt5OrderCommand | null> => {
-      if (mt5ConfigRef.current.enabled && !mt5ConfigRef.current.hasKey && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
-        const restored = await restoreMt5OnServerFromCloud();
-        if (restored?.config) {
-          mt5ConfigRef.current = restored.config;
-          setMt5Config(restored.config);
-        }
-      }
-      if (!mt5ConfigRef.current.enabled || (!mt5ConfigRef.current.hasKey && !mt5CloudVerifierRef.current?.keyHash)) {
+      const requestId = payload.requestId || generateOrderRequestId();
+      const clientClickedAt = payload.clientClickedAt || new Date().toISOString();
+      if (inFlightMt5RequestsRef.current.has(requestId)) {
         return null;
       }
-      let res = await apiFetch('/api/mt5/orders', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (res.status === 400 && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
-        const restored = await restoreMt5OnServerFromCloud();
-        if (restored?.config?.enabled) {
-          mt5ConfigRef.current = restored.config;
-          setMt5Config(restored.config);
-          res = await apiFetch('/api/mt5/orders', {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
+      inFlightMt5RequestsRef.current.add(requestId);
+      try {
+        if (mt5ConfigRef.current.enabled && !mt5ConfigRef.current.hasKey && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
+          const restored = await restoreMt5OnServerFromCloud();
+          if (restored?.config) {
+            mt5ConfigRef.current = restored.config;
+            setMt5Config(restored.config);
+          }
         }
-      }
-      const data = await safeParseJson(res);
-      if (!res.ok) {
-        setErrorBanner(data.error || 'Gagal mengirim sinyal ke MT5');
-        return null;
-      }
-      const order = data.order as Mt5OrderCommand;
-      setMt5Orders((prev) => {
-        const next = [order, ...prev.filter((o) => o.id !== order.id)].slice(0, 100);
-        mt5OrdersRef.current = next;
-        return next;
-      });
-      if (order.status === 'FAILED') {
-        setErrorBanner(`Order MT5 Gagal (${order.action} ${order.symbol}): ${order.brokerMessage || 'Ditolak.'}`);
-      }
-
-      const uid = firebaseUidRef.current;
-      if (uid) {
-        syncMt5OrderToCloud(uid, order).catch(() => {});
-      }
-
-      const notif: AppNotification = {
-        id: `notif_mt5q_${Date.now()}_${order.id}`,
-        title: `Sinyal MT5: ${order.action} ${order.symbol} (${order.side})`,
-        body:
-          order.status === 'EXECUTED'
-            ? `Tereksekusi #${order.mt5Ticket || ''} · ${order.lotSize} lot`
-            : `Login ${order.mt5Login} · ${order.lotSize} lot (${order.status})`,
-        severity: order.status === 'FAILED' ? 'critical' : 'info',
-        createdAt: new Date().toISOString(),
-        read: false,
-      };
-      setNotifications((prev) => [notif, ...prev].slice(0, 100));
-
-      if (typeof window !== 'undefined' && order.status !== 'EXECUTED' && order.status !== 'FAILED') {
-        window.setTimeout(() => {
-          void refreshMt5Status();
-        }, 450);
-        window.setTimeout(() => {
-          void refreshMt5Status();
-        }, 1050);
-        window.setTimeout(() => {
-          void refreshMt5Status();
-        }, 2100);
-        if (order.action === 'OPEN') {
-          window.setTimeout(() => {
-            const latest = mt5OrdersRef.current.find((x) => x.id === order.id);
-            if (latest && latest.status === 'PENDING') {
-              setErrorBanner(
-                `Order ${order.symbol} belum diambil EA MT5 setelah 4,5 detik. Pastikan MT5 & EA SBT_MT5_AutoBridge v1.04 aktif (Algo Trading ON) dengan URL WebRequest yang sama.`
-              );
-            }
-          }, 4500);
+        if (!mt5ConfigRef.current.enabled || (!mt5ConfigRef.current.hasKey && !mt5CloudVerifierRef.current?.keyHash)) {
+          return null;
         }
-      }
+        const requestBody = JSON.stringify({
+          ...payload,
+          requestId,
+          clientClickedAt,
+        });
+        let res = await apiFetch('/api/mt5/orders', {
+          method: 'POST',
+          body: requestBody,
+        });
+        if (res.status === 400 && firebaseUidRef.current && mt5CloudVerifierRef.current?.keyHash) {
+          const restored = await restoreMt5OnServerFromCloud();
+          if (restored?.config?.enabled) {
+            mt5ConfigRef.current = restored.config;
+            setMt5Config(restored.config);
+            res = await apiFetch('/api/mt5/orders', {
+              method: 'POST',
+              body: requestBody,
+            });
+          }
+        }
+        const data = await safeParseJson(res);
+        if (!res.ok) {
+          setErrorBanner(data.error || 'Gagal mengirim sinyal ke MT5');
+          return null;
+        }
+        const order = data.order as Mt5OrderCommand;
+        setMt5Orders((prev) => {
+          const next = [order, ...prev.filter((o) => o.id !== order.id)].slice(0, 100);
+          mt5OrdersRef.current = next;
+          return next;
+        });
+        if (order.status === 'FAILED') {
+          setErrorBanner(`Order MT5 Gagal (${order.action} ${order.symbol}): ${order.brokerMessage || 'Ditolak.'}`);
+        }
 
-      return order;
+        const uid = firebaseUidRef.current;
+        if (uid) {
+          syncMt5OrderToCloud(uid, order).catch(() => {});
+        }
+
+        const notif: AppNotification = {
+          id: `notif_mt5q_${Date.now()}_${order.id}`,
+          title: `Sinyal MT5: ${order.action} ${order.symbol} (${order.side})`,
+          body:
+            order.status === 'EXECUTED'
+              ? `Tereksekusi #${order.mt5Ticket || ''} · ${order.lotSize} lot`
+              : `Login ${order.mt5Login} · ${order.lotSize} lot (${order.status})`,
+          severity: order.status === 'FAILED' ? 'critical' : 'info',
+          createdAt: new Date().toISOString(),
+          read: false,
+        };
+        setNotifications((prev) => [notif, ...prev].slice(0, 100));
+
+        if (typeof window !== 'undefined' && order.status !== 'EXECUTED' && order.status !== 'FAILED') {
+          for (const delay of [250, 600, 1200, 2400]) {
+            window.setTimeout(() => {
+              void refreshMt5Status();
+            }, delay);
+          }
+          if (order.action === 'OPEN') {
+            window.setTimeout(() => {
+              const latest = mt5OrdersRef.current.find((x) => x.id === order.id);
+              if (latest && latest.status === 'PENDING') {
+                setErrorBanner(
+                  `Order ${order.symbol} belum diterima EA MT5 setelah 3,5 detik. Pastikan MT5 & EA SBT_MT5_AutoBridge v1.05 aktif (Algo Trading ON) dengan URL WebRequest yang sama.`
+                );
+              }
+            }, 3500);
+          }
+        }
+
+        return order;
+      } finally {
+        inFlightMt5RequestsRef.current.delete(requestId);
+      }
     },
     [apiFetch, refreshMt5Status, restoreMt5OnServerFromCloud]
   );
 
   const savePositions = useCallback(
-    async (next: PortfolioPosition[]) => {
+    async (
+      next: PortfolioPosition[],
+      meta?: { clientClickedAt?: string; requestId?: string }
+    ) => {
       const prev = positionsRef.current;
       positionsRef.current = next;
       setPositions(next);
+
+      const actionClickedAt = meta?.clientClickedAt || new Date().toISOString();
+      const baseRequestId = meta?.requestId || generateOrderRequestId();
 
       const createdList = next.filter((n) => !prev.some((p) => p.id === n.id));
       const closedList = next.filter((n) => {
@@ -1558,7 +1611,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       }
       const mt5Enabled = Boolean(mt5ConfigRef.current.enabled && hasMt5Credentials);
 
-      for (const created of createdList) {
+      createdList.forEach((created, idx) => {
         logActivity({
           category: 'ENTRY',
           action: `Entry ${created.side} ${created.symbol}`,
@@ -1575,11 +1628,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             entryPrice: created.entryPrice,
             stopLoss: created.stopLoss,
             takeProfit: created.takeProfit,
+            clientClickedAt: actionClickedAt,
+            requestId: idx === 0 && createdList.length === 1 ? baseRequestId : `${baseRequestId}_o_${created.id}`,
           });
         }
-      }
+      });
 
-      for (const closed of closedList) {
+      closedList.forEach((closed, idx) => {
         const realized = calculatePositionPnL(closed, closed.closePrice ?? closed.entryPrice);
         const sign = realized >= 0 ? '+' : '-';
         logActivity({
@@ -1598,11 +1653,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             entryPrice: closed.closePrice ?? closed.entryPrice,
             stopLoss: closed.stopLoss,
             takeProfit: closed.takeProfit,
+            clientClickedAt: actionClickedAt,
+            requestId: idx === 0 && closedList.length === 1 && createdList.length === 0 ? baseRequestId : `${baseRequestId}_c_${closed.id}`,
           });
         }
-      }
+      });
 
-      for (const editedSlTp of editedList) {
+      editedList.forEach((editedSlTp, idx) => {
         logActivity({
           category: 'ENTRY',
           action: `Atur SL/TP ${editedSlTp.symbol}`,
@@ -1619,9 +1676,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             entryPrice: editedSlTp.entryPrice,
             stopLoss: editedSlTp.stopLoss,
             takeProfit: editedSlTp.takeProfit,
+            clientClickedAt: actionClickedAt,
+            requestId: idx === 0 && editedList.length === 1 && createdList.length === 0 && closedList.length === 0 ? baseRequestId : `${baseRequestId}_m_${editedSlTp.id}`,
           });
         }
-      }
+      });
 
       const uid = firebaseUidRef.current;
       if (uid) {

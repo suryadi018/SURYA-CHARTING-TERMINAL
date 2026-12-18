@@ -10,6 +10,13 @@ import {
   validateTradeOrder,
 } from '../lib/analytics';
 import { INSTRUMENTS, getInstrument } from '../lib/instruments';
+import {
+  formatLatencyMs,
+  generateOrderRequestId,
+  MT5_DELIVERY_TARGET_MS,
+  summarizeMt5Latencies,
+} from '../lib/executionMetrics';
+import { computeAdvancedPortfolioStats } from '../lib/marketSession';
 import { useTerminal } from '../context/TerminalContext';
 import type { ActivityCategory, Mt5LivePosition, PortfolioPosition } from '../types/terminal';
 
@@ -43,6 +50,7 @@ export function PortfolioView() {
     setAuthModalOpen,
     mt5Config,
     mt5Telemetry,
+    mt5Orders,
     dispatchMt5Order,
     setNav,
   } = useTerminal();
@@ -73,6 +81,13 @@ export function PortfolioView() {
     [positions, quotes, timezone]
   );
 
+  const advStats = useMemo(
+    () => computeAdvancedPortfolioStats(positions, quotes),
+    [positions, quotes]
+  );
+
+  const mt5LatencySummary = useMemo(() => summarizeMt5Latencies(mt5Orders), [mt5Orders]);
+
   const previewRR = calculateRiskReward(
     side,
     Number(entryPrice) || 0,
@@ -82,6 +97,8 @@ export function PortfolioView() {
 
   const handleAddPosition = async (e: React.FormEvent) => {
     e.preventDefault();
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     setFormError(null);
     const entry = Number(entryPrice);
     const sl = Number(stopLoss);
@@ -112,11 +129,13 @@ export function PortfolioView() {
       openedAt: new Date().toISOString(),
       notes: notes.trim() || undefined,
     };
-    await savePositions([newPos, ...positions]);
+    await savePositions([newPos, ...positions], { clientClickedAt, requestId });
     setNotes('');
   };
 
   const handleCloseMt5LivePosition = async (mt5Pos: Mt5LivePosition) => {
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     setClosingMt5Ticket(mt5Pos.ticket);
     try {
       const commentPosId =
@@ -133,6 +152,8 @@ export function PortfolioView() {
         stopLoss: mt5Pos.stopLoss,
         takeProfit: mt5Pos.takeProfit,
         mt5Ticket: mt5Pos.ticket,
+        clientClickedAt,
+        requestId,
       });
     } finally {
       setClosingMt5Ticket(null);
@@ -140,13 +161,15 @@ export function PortfolioView() {
   };
 
   const handleClosePosition = async (pos: PortfolioPosition) => {
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     const closePrice = quotes[pos.symbol]?.price || pos.entryPrice;
     const next = positions.map((p) =>
       p.id === pos.id
         ? { ...p, status: 'CLOSED' as const, closePrice, closedAt: new Date().toISOString() }
         : p
     );
-    await savePositions(next);
+    await savePositions(next, { clientClickedAt, requestId });
   };
 
   const handleStartEditSlTp = (pos: PortfolioPosition) => {
@@ -158,6 +181,8 @@ export function PortfolioView() {
   };
 
   const handleSaveInlineSlTp = async (pos: PortfolioPosition) => {
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     const sl = Number(editSl);
     const tp = Number(editTp);
     const validationErr = validateTradeOrder({
@@ -181,7 +206,7 @@ export function PortfolioView() {
           }
         : p
     );
-    await savePositions(next);
+    await savePositions(next, { clientClickedAt, requestId });
     setEditingPosId(null);
     setEditError(null);
   };
@@ -276,7 +301,7 @@ export function PortfolioView() {
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    mt5Telemetry.connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                    mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-amber-400'
                   }`}
                 />
                 {mt5Telemetry.connected ? 'MT5 REALTIME LIVE' : 'MT5 STANDBY'}
@@ -291,7 +316,7 @@ export function PortfolioView() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 font-mono tabular-nums">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 font-mono tabular-nums">
             <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-2.5">
               <div className="font-sans text-[10px] text-slate-400">Balance MT5</div>
               <div className="mt-0.5 text-sm font-bold text-slate-100">
@@ -319,18 +344,40 @@ export function PortfolioView() {
               </div>
             </div>
             <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-2.5">
-              <div className="font-sans text-[10px] text-slate-400">Free Margin</div>
+              <div className="font-sans text-[10px] text-slate-400">Free / Used Margin</div>
               <div className="mt-0.5 text-sm font-semibold text-slate-200">
                 {formatMt5Currency(mt5Telemetry.marginFree, mt5Telemetry.currency)}
               </div>
+              <div className="font-sans text-[10px] text-slate-500">
+                Used: {formatMt5Currency(mt5Telemetry.margin, mt5Telemetry.currency)}
+              </div>
             </div>
-            <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-2.5 col-span-2 sm:col-span-1">
+            <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-2.5">
               <div className="font-sans text-[10px] text-slate-400">Margin Level / Open</div>
               <div className="mt-0.5 text-sm font-semibold text-amber-300">
                 {mt5Telemetry.marginLevel && mt5Telemetry.marginLevel > 0
                   ? `${mt5Telemetry.marginLevel.toFixed(1)}%`
                   : '—'}{' '}
                 · {mt5Telemetry.openPositionsCount ?? mt5Telemetry.positions?.length ?? 0} Pos
+              </div>
+            </div>
+            <div className="bg-[#090E18] border border-slate-800/80 rounded-lg p-2.5">
+              <div className="font-sans text-[10px] text-slate-400">Latensi Web→MT5</div>
+              <div
+                className={`mt-0.5 text-sm font-bold ${
+                  mt5LatencySummary.medianToMt5Ms !== null && mt5LatencySummary.medianToMt5Ms > MT5_DELIVERY_TARGET_MS
+                    ? 'text-rose-400'
+                    : mt5LatencySummary.medianToMt5Ms !== null
+                    ? 'text-emerald-400'
+                    : 'text-slate-300'
+                }`}
+              >
+                {formatLatencyMs(mt5LatencySummary.medianToMt5Ms)}
+              </div>
+              <div className="font-sans text-[10px] text-slate-500">
+                {mt5LatencySummary.under3sPassRate !== null
+                  ? `${mt5LatencySummary.under3sPassRate}% ≤ 3s · Fill ${formatLatencyMs(mt5LatencySummary.avgBrokerFillMs)}`
+                  : 'Target ≤ 3.00s'}
               </div>
             </div>
           </div>
@@ -454,8 +501,8 @@ export function PortfolioView() {
           ) : (
             <div className="bg-[#090E18] border border-slate-800/80 rounded px-3 py-2.5 text-xs text-slate-400">
               {mt5Telemetry.connected
-                ? 'Belum ada posisi terbuka aktif di MetaTrader 5 saat ini. Buka posisi di Chart atau Portfolio untuk sync otomatis (< 2 detik).'
-                : 'EA MT5 Bridge v1.04 akan menampilkan posisi terbuka, harga berjalan, dan profit/equity real-time tepat di sini.'}
+                ? 'Belum ada posisi terbuka aktif di MetaTrader 5 saat ini. Buka posisi di Chart atau Portfolio untuk sync otomatis (≤ 3 detik target ke MT5).'
+                : 'EA MT5 Bridge v1.05 akan menampilkan posisi terbuka, harga berjalan, dan profit/equity real-time tepat di sini.'}
             </div>
           )}
         </section>
@@ -603,6 +650,69 @@ export function PortfolioView() {
           <div className="mt-1 text-base font-bold text-slate-100">
             {summary.openTrades} Open · {summary.closedTrades} Closed
           </div>
+        </div>
+      </div>
+
+      {/* Institutional Trading Performance Statistics */}
+      <div
+        data-testid="portfolio-advanced-stats"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums"
+      >
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
+          <div className="font-sans text-[11px] text-slate-400">Profit Factor</div>
+          <div
+            className={`mt-1 text-base font-bold ${
+              advStats.profitFactor === null
+                ? 'text-slate-400'
+                : advStats.profitFactor >= 1.5
+                ? 'text-emerald-400'
+                : advStats.profitFactor >= 1
+                ? 'text-amber-400'
+                : 'text-rose-400'
+            }`}
+          >
+            {advStats.profitFactor !== null ? advStats.profitFactor.toFixed(2) : '—'}
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+            {advStats.closedTradesCount} closed trades
+          </div>
+        </div>
+
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
+          <div className="font-sans text-[11px] text-slate-400">Expectancy / Trade</div>
+          <div
+            className={`mt-1 text-base font-bold ${
+              advStats.expectancyUsd === null
+                ? 'text-slate-400'
+                : advStats.expectancyUsd >= 0
+                ? 'text-emerald-400'
+                : 'text-rose-400'
+            }`}
+          >
+            {advStats.expectancyUsd !== null ? formatUsdSigned(advStats.expectancyUsd) : '—'}
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+            Avg Win {advStats.avgWinUsd !== null ? `+$${advStats.avgWinUsd}` : '—'} · Avg Loss{' '}
+            {advStats.avgLossUsd !== null ? `-$${advStats.avgLossUsd}` : '—'}
+          </div>
+        </div>
+
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
+          <div className="font-sans text-[11px] text-slate-400">Max Realized Drawdown</div>
+          <div className="mt-1 text-base font-bold text-rose-400">
+            -${advStats.maxDrawdownUsd.toLocaleString()}
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 mt-0.5">Peak-to-trough realized</div>
+        </div>
+
+        <div className="bg-[#0D131F] border border-slate-800/80 rounded-lg p-2.5 sm:p-3">
+          <div className="font-sans text-[11px] text-slate-400">Gross Profit / Loss</div>
+          <div className="mt-1 text-sm font-bold text-slate-100">
+            <span className="text-emerald-400">+${advStats.grossProfit.toLocaleString()}</span>
+            <span className="text-slate-500"> / </span>
+            <span className="text-rose-400">-${advStats.grossLoss.toLocaleString()}</span>
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 mt-0.5">Cumulative closed ledger</div>
         </div>
       </div>
 

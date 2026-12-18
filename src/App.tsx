@@ -262,7 +262,9 @@ function TerminalShell() {
         <header
           className={`safe-pt px-2.5 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] shrink-0 ${
             appExpanded
-              ? 'min-h-[3rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4'
+              ? isChartView
+                ? 'min-h-[2.25rem] py-0.5 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-3'
+                : 'min-h-[3rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4'
               : 'h-12 sm:h-13 flex items-center justify-between gap-2 sm:gap-4'
           }`}
         >
@@ -399,7 +401,12 @@ function TerminalShell() {
           }
         >
           {nav === 'overview' && <OverviewView />}
-          {nav === 'chart' && <ChartTerminal onSwitchFeatureFromExpand={() => setAppExpanded(true)} />}
+          {nav === 'chart' && (
+            <ChartTerminal
+              appExpanded={appExpanded}
+              onSwitchFeatureFromExpand={() => setAppExpanded(true)}
+            />
+          )}
           {nav === 'market_watch' && <MarketWatchView />}
           {nav === 'macro_radar' && <MacroRadarView />}
           {nav === 'calendar' && <CalendarView />}
@@ -412,7 +419,7 @@ function TerminalShell() {
         </main>
 
         {/* Bottom Feature Menu Dock visible whenever user enlarges screen (Layar Penuh) */}
-        {appExpanded && <BottomFeatureDock />}
+        {appExpanded && <BottomFeatureDock compact={isChartView} />}
       </div>
 
       {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Ergonomics, hidden in appExpanded) */}

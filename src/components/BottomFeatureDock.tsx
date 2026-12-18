@@ -31,9 +31,10 @@ export const TERMINAL_NAV_ITEMS: { id: NavSection; shortLabel: string; label: st
 
 interface BottomFeatureDockProps {
   onSelectFeature?: (id: NavSection) => void;
+  compact?: boolean;
 }
 
-export function BottomFeatureDock({ onSelectFeature }: BottomFeatureDockProps) {
+export function BottomFeatureDock({ onSelectFeature, compact = false }: BottomFeatureDockProps) {
   const { nav, setNav, notifications, mt5Config, mt5Telemetry } = useTerminal();
   const unreadCount = notifications.filter((n) => !n.read).length;
   const mt5Active = Boolean(mt5Config.enabled && mt5Config.hasKey);
@@ -44,7 +45,11 @@ export function BottomFeatureDock({ onSelectFeature }: BottomFeatureDockProps) {
       data-testid="bottom-feature-dock"
       className="shrink-0 w-full bg-[#0A0F1A]/95 backdrop-blur-md border-t border-slate-800/90 safe-pb z-40"
     >
-      <div className="flex items-center justify-start xl:justify-center gap-1 px-2 sm:px-3 py-1.5 overflow-x-auto no-scrollbar touch-scroll">
+      <div
+        className={`flex items-center justify-start xl:justify-center gap-1 px-2 sm:px-3 overflow-x-auto no-scrollbar touch-scroll ${
+          compact ? 'py-0.5' : 'py-1.5'
+        }`}
+      >
         {TERMINAL_NAV_ITEMS.map((item) => {
           const active = nav === item.id;
           return (
@@ -56,7 +61,11 @@ export function BottomFeatureDock({ onSelectFeature }: BottomFeatureDockProps) {
                 setNav(item.id);
                 onSelectFeature?.(item.id);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] sm:text-xs font-medium min-h-[36px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                compact
+                  ? 'px-2 py-1 text-[11px] min-h-[28px]'
+                  : 'px-2.5 py-1.5 text-[11px] sm:text-xs min-h-[36px]'
+              } ${
                 active
                   ? 'bg-amber-500/15 text-amber-400 border border-amber-500/40 font-semibold'
                   : 'text-slate-300 hover:text-white hover:bg-[#131B2B] border border-transparent'

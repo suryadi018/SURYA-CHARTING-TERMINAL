@@ -39,7 +39,7 @@ export function generateMql5BridgeEa(options: {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.04"
+#property version   "1.05"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -47,10 +47,10 @@ input string InpMt5Key        = ""; // Masukkan Kata Kunci MT5 yang sama dengan 
 input string InpSymbolSuffix  = "${suffix}";
 input long   InpMagicNumber   = ${magic};
 input int    InpSlippagePts   = ${slippage};
-input int    InpPollMs        = 500; // Interval polling super cepat (ms)
+input int    InpPollMs        = 250; // Interval polling ultra-cepat (ms)
 
 datetime g_lastHeartbeat = 0;
-int      g_pollMs        = 500;
+int      g_pollMs        = 250;
 bool     g_isPolling     = false;
 
 string EscapeJson(string s)

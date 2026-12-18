@@ -7,6 +7,7 @@ import {
   validateTradeOrder,
 } from '../lib/analytics';
 import { getInstrument } from '../lib/instruments';
+import { generateOrderRequestId } from '../lib/executionMetrics';
 import { useTerminal } from '../context/TerminalContext';
 import type { PortfolioPosition } from '../types/terminal';
 
@@ -29,9 +30,24 @@ interface ChartTradeTicketProps {
     takeProfit: number;
     lotSize: number;
     notes?: string;
+    clientClickedAt?: string;
+    requestId?: string;
   }) => Promise<void>;
-  onSaveEditPosition?: (positionId: string, patch: { stopLoss: number; takeProfit: number; lotSize: number; notes?: string }) => Promise<void>;
-  onClosePositionNow?: (pos: PortfolioPosition) => Promise<void>;
+  onSaveEditPosition?: (
+    positionId: string,
+    patch: {
+      stopLoss: number;
+      takeProfit: number;
+      lotSize: number;
+      notes?: string;
+      clientClickedAt?: string;
+      requestId?: string;
+    }
+  ) => Promise<void>;
+  onClosePositionNow?: (
+    pos: PortfolioPosition,
+    meta?: { clientClickedAt?: string; requestId?: string }
+  ) => Promise<void>;
 }
 
 export function ChartTradeTicket({
@@ -182,6 +198,9 @@ export function ChartTradeTicket({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     setError(null);
     const err = validateTradeOrder({
       side,
@@ -203,6 +222,8 @@ export function ChartTradeTicket({
           takeProfit: Number(tpNum.toFixed(inst.decimals)),
           lotSize: lotNum,
           notes: notesInput.trim() || undefined,
+          clientClickedAt,
+          requestId,
         });
       } else {
         await onSubmitNewOrder({
@@ -213,6 +234,8 @@ export function ChartTradeTicket({
           takeProfit: Number(tpNum.toFixed(inst.decimals)),
           lotSize: lotNum,
           notes: notesInput.trim() || undefined,
+          clientClickedAt,
+          requestId,
         });
       }
       onClose();
@@ -482,9 +505,12 @@ export function ChartTradeTicket({
               type="button"
               disabled={submitting}
               onClick={async () => {
+                if (submitting) return;
+                const clientClickedAt = new Date().toISOString();
+                const requestId = generateOrderRequestId();
                 setSubmitting(true);
                 try {
-                  await onClosePositionNow(editingPosition);
+                  await onClosePositionNow(editingPosition, { clientClickedAt, requestId });
                   onClose();
                 } finally {
                   setSubmitting(false);

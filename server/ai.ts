@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { computeIntradayVolatilityPct, getActiveTradingSessions } from '../src/lib/marketSession';
 import { sanitizeApiKeyValue } from '../src/lib/safeJson';
 import type {
   CalendarInterpretation,
@@ -323,42 +324,70 @@ export async function runSuryaAiChat(params: {
   recentNews: MacroNewsItem[];
   upcomingEvents: EconomicEvent[];
   useSearch?: boolean;
+  activeSymbol?: string;
+  activeTimeframe?: string;
+  technicalContext?: string;
+  portfolioContext?: string;
 }): Promise<{ reply: string; modelUsed: string; sources: { title: string; uri: string }[] }> {
   const ai = getGeminiClient();
 
-  const keySymbols = ['XAUUSD', 'DXY', 'US10Y', 'US02Y', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD', 'SPX500', 'VIX', 'WTI'];
+  const focusSym = params.activeSymbol?.trim().toUpperCase() || 'XAUUSD';
+  const focusTf = params.activeTimeframe?.trim() || '1h';
+  const keySymbols = Array.from(
+    new Set([focusSym, 'XAUUSD', 'DXY', 'US10Y', 'US02Y', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD', 'SPX500', 'VIX', 'WTI'])
+  );
+
   const marketSnapshot = keySymbols
     .map((sym) => {
       const q = params.quotes[sym];
-      if (!q || !q.price) return `${sym}: unavailable`;
-      return `${sym}: ${q.price} (${q.changePercent >= 0 ? '+' : ''}${q.changePercent}%, ${q.source})`;
+      if (!q || !q.price) return `${sym}: DATA_TIDAK_TERSEDIA`;
+      const volPct = computeIntradayVolatilityPct(q);
+      const rangeStr = volPct !== null ? ` | 24h Range ${q.low24h}-${q.high24h} (${volPct}%)` : '';
+      return `${sym}: Last ${q.price} | Bid ${q.bid} / Ask ${q.ask} | Spd ${q.spread} (${q.changePercent >= 0 ? '+' : ''}${q.changePercent}%${rangeStr}) [${q.source} · ${q.feedStatus}]`;
     })
     .join('\n');
 
+  const sessionSnap = getActiveTradingSessions();
+  const sessionSummary =
+    sessionSnap.liquidityRegime === 'WEEKEND_CLOSED'
+      ? 'FX/Spot Market Closed (Weekend)'
+      : `Active: ${sessionSnap.activeNames.join(', ') || 'Off-hours'} | Overlap: ${sessionSnap.overlap || 'None'} | Liquidity Regime: ${sessionSnap.liquidityRegime}`;
+
   const newsContext = params.recentNews
-    .slice(0, 5)
-    .map((n) => `- [${n.source}] ${n.indonesianTitle || n.originalTitle}`)
+    .slice(0, 6)
+    .map((n) => `- [${n.urgency} · ${n.source}] ${n.indonesianTitle || n.originalTitle}`)
     .join('\n');
 
   const calContext = params.upcomingEvents
     .filter((e) => e.impact === 'High')
-    .slice(0, 5)
+    .slice(0, 6)
     .map((e) => `- ${e.currency} ${e.title} (${e.dateIso}) Prev: ${e.previous}, Fcst: ${e.forecast}, Act: ${e.actual}`)
     .join('\n');
 
-  const systemInstruction = `You are SURYA AI, the institutional quantitative, technical, and macroeconomic intelligence assistant inside SURYA BAFFET TERMINAL (SBT).
-- Respond in the user's language (Indonesian or English) clearly and concisely.
-- Specialize in Macro & Fundamental Analysis (Fed, US02Y/US10Y, Real Yields, DXY, CPI/PCE/NFP), Technical & Smart Money Concepts (BOS/CHoCH, Order Blocks, FVG, Liquidity), and Chart Screenshot Analysis.
-- Ground price numbers in LIVE TERMINAL TELEMETRY below (never fabricate prices). Never present forecasts as guarantees.
+  const systemInstruction = `You are SURYA AI, the institutional quantitative, technical, Smart Money Concepts (SMC), and macroeconomic intelligence engine inside SURYA BAFFET TERMINAL (SBT).
+- Respond in the user's language (Indonesian by default unless user writes in English) with decisive, structured, multi-step analytical precision.
+- Synthesize across: Market Structure (BOS/CHoCH), Liquidity, Supply & Demand, Order Blocks, Fair Value Gaps (FVG), Support/Resistance, Volume Profile POC, EMA/RSI/MACD/ATR, DXY, US10Y/US02Y Treasury yields, Economic Calendar, Macro News, and active Account/Risk Exposure.
+- STRICT GROUNDING RULE: ONLY cite prices, Bid/Ask, spreads, indicators, news headlines, and account values present in the verified telemetry sections below or uploaded screenshots.
+- If a requested symbol, price, indicator, or news event shows DATA_TIDAK_TERSEDIA or is absent below, explicitly state that the data is not available ("Data tidak tersedia di feed terminal saat ini") — NEVER invent or estimate prices or events.
+- Frame scenarios probabilistically with clear invalidation/risk context; never present forecasts as guaranteed outcomes.
 
-LIVE TERMINAL TELEMETRY:
+ACTIVE TRADING SESSION:
+${sessionSummary}
+
+LIVE TERMINAL TELEMETRY (ACTIVE FOCUS: ${focusSym} · ${focusTf}):
 ${marketSnapshot}
 
+COMPUTED TECHNICAL & SMC METRICS (${focusSym} · ${focusTf}):
+${params.technicalContext || 'DATA_TIDAK_TERSEDIA — riwayat candle belum dimuat.'}
+
+USER PORTFOLIO & MT5 ACCOUNT TELEMETRY:
+${params.portfolioContext || 'Tidak ada posisi aktif.'}
+
 LATEST MACRO RADAR:
-${newsContext || 'No headlines loaded'}
+${newsContext || 'DATA_TIDAK_TERSEDIA — belum ada berita termuat.'}
 
 UPCOMING HIGH-IMPACT CALENDAR:
-${calContext || 'No events loaded'}`;
+${calContext || 'DATA_TIDAK_TERSEDIA — belum ada jadwal event.'}`;
 
   const contents: any[] = [];
   for (const h of params.history.slice(-8)) {

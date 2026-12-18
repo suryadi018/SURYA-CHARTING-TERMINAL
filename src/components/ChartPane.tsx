@@ -148,6 +148,7 @@ interface ChartPaneProps {
   onRemoveIndicator: (instanceId: string) => void;
   onQuickAlert: (symbol: string, price: number) => void;
   compact?: boolean;
+  minimalChrome?: boolean;
   height?: number;
 }
 
@@ -215,6 +216,7 @@ export function ChartPane({
   onRemoveIndicator,
   onQuickAlert,
   compact = false,
+  minimalChrome = false,
   height = 540,
 }: ChartPaneProps) {
   const {
@@ -234,6 +236,7 @@ export function ChartPane({
   const [dataVersion, setDataVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [hudIndicatorsExpanded, setHudIndicatorsExpanded] = useState(false);
   const [feedMeta, setFeedMeta] = useState<{ source: string; feedStatus: FeedStatus; lastUpdated: string }>({
     source: 'Connecting',
     feedStatus: 'LIVE_POLL',
@@ -504,10 +507,15 @@ export function ChartPane({
     const container = mainContainerRef.current;
     if (!container || initialChartBars.length === 0) return;
 
-    const oscHeight = oscillatorIndicators.length > 0 ? 128 : 0;
+    const oscHeight =
+      oscillatorIndicators.length > 0
+        ? minimalChrome
+          ? Math.min(82, Math.max(58, Math.floor(height * 0.14)))
+          : 128
+        : 0;
     const measuredViewportH = viewportRef.current?.clientHeight || 0;
     const mainHeight =
-      measuredViewportH >= 160 ? measuredViewportH : Math.max(180, height - oscHeight - 104);
+      measuredViewportH >= 160 ? measuredViewportH : Math.max(180, height - oscHeight - (minimalChrome ? 62 : 104));
 
     const gridLineStyle = toLwLineStyle(chartAppearance.gridStyle);
 
@@ -531,14 +539,14 @@ export function ChartPane({
       },
       rightPriceScale: {
         borderColor: '#1E293B',
-        scaleMargins: { top: 0.12, bottom: 0.14 },
+        scaleMargins: minimalChrome ? { top: 0.05, bottom: 0.05 } : { top: 0.12, bottom: 0.14 },
         textColor: chartAppearance.textColor,
       },
       timeScale: {
         borderColor: '#1E293B',
         timeVisible: true,
         secondsVisible: ['1s', '5s', '15s', '30s'].includes(pane.timeframe),
-        rightOffset: 8,
+        rightOffset: minimalChrome ? 6 : 8,
       },
     });
     chartRef.current = chart;
@@ -902,6 +910,12 @@ export function ChartPane({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialChartBars, pane.chartType, pane.indicators, pane.timeframe, inst.decimals, oscillatorIndicators.length]);
+
+  useEffect(() => {
+    chartRef.current?.priceScale('right').applyOptions({
+      scaleMargins: minimalChrome ? { top: 0.05, bottom: 0.05 } : { top: 0.12, bottom: 0.14 },
+    });
+  }, [minimalChrome]);
 
   // 2b. Attach / Update Compare Symbol Overlay Series without tearing down main chart
   useEffect(() => {
@@ -1272,9 +1286,13 @@ export function ChartPane({
     const sourceBars = activeBarsRef.current.length > 0 ? activeBarsRef.current : initialChartBars;
     const gridLineStyle = toLwLineStyle(chartAppearance.gridStyle);
 
+    const oscChartH = minimalChrome
+      ? Math.max(52, Math.min(76, Math.floor(height * 0.14) - 6))
+      : 122;
+
     const chart = createChart(container, {
       width: container.clientWidth,
-      height: 122,
+      height: oscChartH,
       layout: {
         background: { type: ColorType.Solid, color: chartAppearance.background },
         textColor: chartAppearance.textColor,
@@ -1286,7 +1304,7 @@ export function ChartPane({
         horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
       },
       rightPriceScale: { borderColor: '#1E293B', textColor: chartAppearance.textColor },
-      timeScale: { borderColor: '#1E293B', timeVisible: true, rightOffset: 8 },
+      timeScale: { borderColor: '#1E293B', timeVisible: true, rightOffset: minimalChrome ? 6 : 8 },
     });
     oscChartRef.current = chart;
 
@@ -2093,6 +2111,8 @@ export function ChartPane({
     takeProfit: number;
     lotSize: number;
     notes?: string;
+    clientClickedAt?: string;
+    requestId?: string;
   }) => {
     const newPos: PortfolioPosition = {
       id: `pos_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -2106,7 +2126,10 @@ export function ChartPane({
       openedAt: new Date().toISOString(),
       notes: order.notes,
     };
-    await savePositions([newPos, ...positions]);
+    await savePositions([newPos, ...positions], {
+      clientClickedAt: order.clientClickedAt,
+      requestId: order.requestId,
+    });
     pushNotification({
       title: `Entry ${order.side} ${order.symbol} Tercatat`,
       body: `${order.lotSize} lot @ ${order.entryPrice.toFixed(inst.decimals)} (SL ${order.stopLoss.toFixed(inst.decimals)} · TP ${order.takeProfit.toFixed(inst.decimals)})`,
@@ -2116,10 +2139,18 @@ export function ChartPane({
 
   const handleSavePositionSlTp = async (
     positionId: string,
-    patch: { stopLoss: number; takeProfit: number; lotSize: number; notes?: string }
+    patch: {
+      stopLoss: number;
+      takeProfit: number;
+      lotSize: number;
+      notes?: string;
+      clientClickedAt?: string;
+      requestId?: string;
+    }
   ) => {
-    const next = positions.map((p) => (p.id === positionId ? { ...p, ...patch } : p));
-    await savePositions(next);
+    const { clientClickedAt, requestId, ...posPatch } = patch;
+    const next = positions.map((p) => (p.id === positionId ? { ...p, ...posPatch } : p));
+    await savePositions(next, { clientClickedAt, requestId });
     pushNotification({
       title: `SL / TP Diperbarui: ${pane.symbol}`,
       body: `SL ${patch.stopLoss.toFixed(inst.decimals)} · TP ${patch.takeProfit.toFixed(inst.decimals)}`,
@@ -2127,7 +2158,10 @@ export function ChartPane({
     });
   };
 
-  const handleClosePositionFromChart = async (pos: PortfolioPosition) => {
+  const handleClosePositionFromChart = async (
+    pos: PortfolioPosition,
+    meta?: { clientClickedAt?: string; requestId?: string }
+  ) => {
     const closePrice = Number((displayPrice || pos.entryPrice).toFixed(inst.decimals));
     const pnl = calculatePositionPnL(pos, closePrice);
     const next = positions.map((p) =>
@@ -2135,7 +2169,10 @@ export function ChartPane({
         ? { ...p, status: 'CLOSED' as const, closePrice, closedAt: new Date().toISOString() }
         : p
     );
-    await savePositions(next);
+    await savePositions(next, {
+      clientClickedAt: meta?.clientClickedAt || new Date().toISOString(),
+      requestId: meta?.requestId,
+    });
     const sign = pnl >= 0 ? '+' : '-';
     pushNotification({
       title: `Posisi ${pos.symbol} ${pos.side} Ditutup`,
@@ -2252,20 +2289,38 @@ export function ChartPane({
         height: height ? `${height}px` : '100%',
       }}
     >
-      {/* Pane Top Toolbar (compact single-row scrollable on phones, unified on desktop/iPad) */}
-      <div className="shrink-0 flex flex-col gap-1 px-2 sm:px-3 py-1.5 border-b border-slate-800/90 bg-[#0A0E17]">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
+      {/* Pane Top Toolbar (ultra-compact single-row strip in minimalChrome/fullscreen so chart area is maximized) */}
+      <div
+        className={`shrink-0 border-b border-slate-800/90 bg-[#0A0E17] ${
+          minimalChrome
+            ? 'flex items-center justify-between gap-1.5 px-2 py-0.5 overflow-x-auto no-scrollbar min-h-[30px]'
+            : 'flex flex-col gap-1 px-2 sm:px-3 py-1.5'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <span className="hidden sm:flex w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/60 items-center justify-center text-[10px] font-mono font-bold text-amber-300 shrink-0">
-              {pane.symbol.slice(0, 2)}
+            {!minimalChrome && (
+              <span className="hidden sm:flex w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/60 items-center justify-center text-[10px] font-mono font-bold text-amber-300 shrink-0">
+                {pane.symbol.slice(0, 2)}
+              </span>
+            )}
+            <span
+              className={`font-mono font-bold text-slate-100 whitespace-nowrap ${
+                minimalChrome ? 'text-xs' : 'text-xs sm:text-sm'
+              }`}
+            >
+              {pane.symbol}
             </span>
-            <span className="font-mono text-xs sm:text-sm font-bold text-slate-100 whitespace-nowrap">{pane.symbol}</span>
-            {!compact && (
+            {!compact && !minimalChrome && (
               <span className="text-xs text-slate-400 truncate max-w-[140px] hidden lg:inline">{inst.name}</span>
             )}
             {displayPrice > 0 && (
-              <div className="flex items-center gap-1.5 font-mono text-[11px] sm:text-xs tabular-nums whitespace-nowrap">
-                <span className="text-slate-100 font-bold text-xs sm:text-sm">
+              <div
+                className={`flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap ${
+                  minimalChrome ? 'text-[11px]' : 'text-[11px] sm:text-xs'
+                }`}
+              >
+                <span className={`text-slate-100 font-bold ${minimalChrome ? 'text-xs' : 'text-xs sm:text-sm'}`}>
                   {displayPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 </span>
                 {liveQuote && (
@@ -2274,94 +2329,104 @@ export function ChartPane({
                     {liveQuote.changePercent.toFixed(2)}%
                   </span>
                 )}
-                <span className="text-[11px] text-slate-400 hidden xl:inline">
-                  {liveQuote?.source || feedMeta.source}
-                </span>
+                {!minimalChrome && (
+                  <span className="text-[11px] text-slate-400 hidden xl:inline">
+                    {liveQuote?.source || feedMeta.source}
+                  </span>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
-            {onOpenObjectTree && (
+          {!minimalChrome && (
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
+              {onOpenObjectTree && (
+                <button
+                  type="button"
+                  aria-label="Open Object Tree"
+                  onClick={onOpenObjectTree}
+                  className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-cyan-300"
+                  title="Object Tree (Indicators & Drawings)"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="Open Object Tree"
-                onClick={onOpenObjectTree}
-                className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-cyan-300"
-                title="Object Tree (Indicators & Drawings)"
+                aria-label={`Snapshot ${pane.symbol} chart`}
+                onClick={handleTakeSnapshot}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+                title="Take Chart Snapshot (PNG)"
               >
-                <Layers className="w-3.5 h-3.5" />
+                <Camera className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              aria-label={`Snapshot ${pane.symbol} chart`}
-              onClick={handleTakeSnapshot}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
-              title="Take Chart Snapshot (PNG)"
-            >
-              <Camera className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label={`Zoom out ${pane.symbol}`}
-              onClick={() => zoomChart(1.35)}
-              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label={`Zoom in ${pane.symbol}`}
-              onClick={() => zoomChart(0.72)}
-              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
-              title="Zoom In"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            {onToggleExpand && (
               <button
                 type="button"
-                aria-label={isExpanded ? `Restore ${pane.symbol} size` : `Enlarge ${pane.symbol} pair chart`}
-                onClick={onToggleExpand}
-                className="inline-flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded hover:bg-slate-800 text-amber-400 text-xs font-medium whitespace-nowrap"
-                title={isExpanded ? 'Exit Enlarge' : 'Enlarge Pair Chart'}
+                aria-label={`Zoom out ${pane.symbol}`}
+                onClick={() => zoomChart(1.35)}
+                className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
+                title="Zoom Out"
               >
-                {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                <span className="hidden md:inline">{isExpanded ? 'Restore' : 'Enlarge'}</span>
+                <ZoomOut className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              aria-label={`Create price alert for ${pane.symbol}`}
-              onClick={() => onQuickAlert(pane.symbol, displayPrice)}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-amber-400 transition-colors"
-              title="Set Price Alert (Alt+A)"
-            >
-              <Bell className="w-3.5 h-3.5" />
-            </button>
-            {symbolDrawings.length > 0 && (
               <button
                 type="button"
-                aria-label={`Clear drawings for ${pane.symbol}`}
-                onClick={() => {
-                  saveDrawings(drawings.filter((d) => d.symbol !== pane.symbol));
-                  selectDrawing(null);
-                }}
-                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors"
-                title="Clear symbol drawings"
+                aria-label={`Zoom in ${pane.symbol}`}
+                onClick={() => zoomChart(0.72)}
+                className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
+                title="Zoom In"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <ZoomIn className="w-3.5 h-3.5" />
               </button>
-            )}
-          </div>
+              {onToggleExpand && (
+                <button
+                  type="button"
+                  aria-label={isExpanded ? `Restore ${pane.symbol} size` : `Enlarge ${pane.symbol} pair chart`}
+                  onClick={onToggleExpand}
+                  className="inline-flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded hover:bg-slate-800 text-amber-400 text-xs font-medium whitespace-nowrap"
+                  title={isExpanded ? 'Exit Enlarge' : 'Enlarge Pair Chart'}
+                >
+                  {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  <span className="hidden md:inline">{isExpanded ? 'Restore' : 'Enlarge'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Create price alert for ${pane.symbol}`}
+                onClick={() => onQuickAlert(pane.symbol, displayPrice)}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-amber-400 transition-colors"
+                title="Set Price Alert (Alt+A)"
+              >
+                <Bell className="w-3.5 h-3.5" />
+              </button>
+              {symbolDrawings.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={`Clear drawings for ${pane.symbol}`}
+                  onClick={() => {
+                    saveDrawings(drawings.filter((d) => d.symbol !== pane.symbol));
+                    selectDrawing(null);
+                  }}
+                  className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors"
+                  title="Clear symbol drawings"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Scrollable Single-Line Chart Controls on Mobile, Flex-Wrap on Desktop */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+        {/* Scrollable Single-Line Chart Controls */}
+        <div
+          className={`flex items-center shrink-0 ${
+            minimalChrome
+              ? 'gap-1 ml-auto overflow-x-auto no-scrollbar'
+              : 'gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0'
+          }`}
+        >
           {/* TradingView Quick Timeframe Pills + Full Interval Menu */}
-          {!compact ? (
+          {!compact && !minimalChrome ? (
             <div className="flex items-center gap-0.5 bg-[#131B2B] border border-slate-700/80 rounded p-0.5 shrink-0">
               {QUICK_TIMEFRAMES.map((tf) => (
                 <button
@@ -2396,7 +2461,9 @@ export function ChartPane({
               aria-label={`Timeframe for ${pane.symbol}`}
               value={pane.timeframe}
               onChange={(e) => onUpdatePane({ timeframe: e.target.value as Timeframe })}
-              className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs font-mono rounded px-2 py-1 focus:outline-none focus:border-amber-500 shrink-0"
+              className={`bg-[#131B2B] border border-slate-700/80 text-slate-200 font-mono rounded focus:outline-none focus:border-amber-500 shrink-0 ${
+                minimalChrome ? 'text-[11px] px-1.5 py-0.5' : 'text-xs px-2 py-1'
+              }`}
             >
               {TIMEFRAMES.map((tf) => (
                 <option key={tf} value={tf}>
@@ -2411,7 +2478,9 @@ export function ChartPane({
             aria-label={`Chart type for ${pane.symbol}`}
             value={pane.chartType}
             onChange={(e) => onUpdatePane({ chartType: e.target.value as ChartType })}
-            className="bg-[#131B2B] border border-slate-700/80 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-amber-500 shrink-0"
+            className={`bg-[#131B2B] border border-slate-700/80 text-slate-200 rounded focus:outline-none focus:border-amber-500 shrink-0 ${
+              minimalChrome ? 'text-[11px] px-1.5 py-0.5' : 'text-xs px-2 py-1'
+            }`}
           >
             {CHART_TYPES.map((ct) => (
               <option key={ct.id} value={ct.id}>
@@ -2422,13 +2491,17 @@ export function ChartPane({
 
           {/* TradingView + Compare Symbol Overlay */}
           {!compact && (
-            <div className="inline-flex items-center gap-1 bg-[#131B2B] border border-slate-700/80 rounded px-2 py-1 text-xs shrink-0">
-              <GitCompareArrows className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+            <div
+              className={`inline-flex items-center gap-1 bg-[#131B2B] border border-slate-700/80 rounded shrink-0 ${
+                minimalChrome ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-xs'
+              }`}
+            >
+              <GitCompareArrows className="w-3 h-3 text-purple-400 shrink-0" />
               <select
                 aria-label="Compare symbol overlay"
                 value={pane.compareSymbol || ''}
                 onChange={(e) => onUpdatePane({ compareSymbol: e.target.value || null })}
-                className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer"
+                className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
                 title="Compare / Overlay Symbol"
               >
                 <option value="" className="bg-[#131B2B]">Compare</option>
@@ -2444,12 +2517,14 @@ export function ChartPane({
           <button
             type="button"
             onClick={onOpenIndicators}
-            className="px-2.5 py-1 text-xs font-medium bg-[#131B2B] hover:bg-slate-800 border border-slate-700/80 text-amber-400 rounded transition-colors whitespace-nowrap shrink-0"
+            className={`font-medium bg-[#131B2B] hover:bg-slate-800 border border-slate-700/80 text-amber-400 rounded transition-colors whitespace-nowrap shrink-0 ${
+              minimalChrome ? 'px-1.5 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+            }`}
           >
-            Indicators ({pane.indicators.length})
+            {minimalChrome ? `Ind (${pane.indicators.length})` : `Indicators (${pane.indicators.length})`}
           </button>
 
-          {onOpenColors && (
+          {onOpenColors && !minimalChrome && (
             <button
               type="button"
               onClick={onOpenColors}
@@ -2472,11 +2547,101 @@ export function ChartPane({
             }
             aria-label={`Open Order Entry ${pane.symbol}`}
             title="Buka Posisi LONG / SHORT & Atur SL/TP"
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/50 text-emerald-300 rounded transition-colors whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1 font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/50 text-emerald-300 rounded transition-colors whitespace-nowrap shrink-0 ${
+              minimalChrome ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+            }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
+            <TrendingUp className="w-3 h-3" />
             <span>Order</span>
           </button>
+
+          {minimalChrome && (
+            <div className="flex items-center gap-0.5 shrink-0 pl-0.5 border-l border-slate-800">
+              {onOpenObjectTree && (
+                <button
+                  type="button"
+                  aria-label="Open Object Tree"
+                  onClick={onOpenObjectTree}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-cyan-300"
+                  title="Object Tree (Indicators & Drawings)"
+                >
+                  <Layers className="w-3 h-3" />
+                </button>
+              )}
+              {onOpenColors && (
+                <button
+                  type="button"
+                  onClick={onOpenColors}
+                  aria-label="Edit Chart Colors"
+                  title="Edit Chart Colors"
+                  className="p-1 rounded hover:bg-slate-800 text-cyan-300"
+                >
+                  <Palette className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Snapshot ${pane.symbol} chart`}
+                onClick={handleTakeSnapshot}
+                className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+                title="Take Chart Snapshot (PNG)"
+              >
+                <Camera className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Zoom out ${pane.symbol}`}
+                onClick={() => zoomChart(1.35)}
+                className="hidden sm:inline-flex p-1 rounded hover:bg-slate-800 text-slate-300"
+                title="Zoom Out"
+              >
+                <ZoomOut className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Zoom in ${pane.symbol}`}
+                onClick={() => zoomChart(0.72)}
+                className="hidden sm:inline-flex p-1 rounded hover:bg-slate-800 text-slate-300"
+                title="Zoom In"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Create price alert for ${pane.symbol}`}
+                onClick={() => onQuickAlert(pane.symbol, displayPrice)}
+                className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-amber-400"
+                title="Set Price Alert (Alt+A)"
+              >
+                <Bell className="w-3 h-3" />
+              </button>
+              {symbolDrawings.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={`Clear drawings for ${pane.symbol}`}
+                  onClick={() => {
+                    saveDrawings(drawings.filter((d) => d.symbol !== pane.symbol));
+                    selectDrawing(null);
+                  }}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400"
+                  title="Clear symbol drawings"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+              {onToggleExpand && (
+                <button
+                  type="button"
+                  aria-label={isExpanded ? `Restore ${pane.symbol} size` : `Enlarge ${pane.symbol} pair chart`}
+                  onClick={onToggleExpand}
+                  className="p-1 rounded hover:bg-slate-800 text-amber-400"
+                  title={isExpanded ? 'Restore Size' : 'Enlarge Pair Chart'}
+                >
+                  {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -2624,9 +2789,17 @@ export function ChartPane({
         )}
 
         {/* Top-Left Interactive OHLCV, Bid/Ask Spread Box & Editable Indicator Legend */}
-        <div className={`pointer-events-none absolute top-2 z-30 flex flex-col gap-1 max-w-[85%] sm:max-w-[75%] ${pane.compareSymbol ? 'left-16' : 'left-2.5 sm:left-3'}`}>
+        <div
+          className={`pointer-events-none absolute z-30 flex flex-col max-w-[85%] sm:max-w-[75%] ${
+            minimalChrome ? 'top-1.5 gap-0.5' : 'top-2 gap-1'
+          } ${pane.compareSymbol ? 'left-16' : 'left-2 sm:left-3'}`}
+        >
           {latestBar && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums bg-black/55 px-2 py-0.5 rounded w-fit">
+            <div
+              className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums bg-black/55 rounded w-fit ${
+                minimalChrome ? 'text-[10px] px-1.5 py-0.5' : 'text-[10px] sm:text-[11px] px-2 py-0.5'
+              }`}
+            >
               <span className="font-bold text-slate-100">{pane.symbol} · {pane.timeframe}</span>
               <span className="hidden sm:inline text-slate-400">O <strong className="text-slate-200">{latestBar.open.toFixed(inst.decimals)}</strong></span>
               <span className="hidden sm:inline text-slate-400">H <strong style={{ color: chartAppearance.upColor }}>{latestBar.high.toFixed(inst.decimals)}</strong></span>
@@ -2660,7 +2833,7 @@ export function ChartPane({
           {/* TradingView Interactive Bid / Spread / Ask Quick Order Buttons */}
           {!compact && displayPrice > 0 && (
             <div
-              className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums w-fit"
+              className="pointer-events-auto inline-flex items-center gap-1 text-[10px] font-mono tabular-nums w-fit"
               onMouseDown={(e) => e.stopPropagation()}
             >
               <button
@@ -2673,7 +2846,9 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open SELL (SHORT) & Atur SL/TP"
-                className="px-2 py-0.5 rounded border border-rose-500/80 bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 font-semibold transition-colors cursor-pointer"
+                className={`rounded border border-rose-500/80 bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 font-semibold transition-colors cursor-pointer ${
+                  minimalChrome ? 'px-1.5 py-0 text-[10px]' : 'px-2 py-0.5'
+                }`}
               >
                 {bidPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-rose-400">SELL</span>
@@ -2689,7 +2864,9 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open BUY (LONG) & Atur SL/TP"
-                className="px-2 py-0.5 rounded border border-blue-500/80 bg-blue-950/70 hover:bg-blue-900/90 text-blue-200 font-semibold transition-colors cursor-pointer"
+                className={`rounded border border-blue-500/80 bg-blue-950/70 hover:bg-blue-900/90 text-blue-200 font-semibold transition-colors cursor-pointer ${
+                  minimalChrome ? 'px-1.5 py-0 text-[10px]' : 'px-2 py-0.5'
+                }`}
               >
                 {askPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}
                 <span className="ml-1 text-[9px] text-blue-400">BUY</span>
@@ -2708,59 +2885,83 @@ export function ChartPane({
                 }
               }}
             >
-              {pane.indicators.map((ind) => (
-                <div
-                  key={ind.instanceId}
-                  className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded bg-black/70 border border-slate-800/80 ${
-                    ind.visible ? 'text-slate-200' : 'text-slate-500 opacity-60'
-                  }`}
+              {minimalChrome && !hudIndicatorsExpanded ? (
+                <button
+                  type="button"
+                  onClick={() => setHudIndicatorsExpanded(true)}
+                  className="inline-flex items-center gap-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/65 hover:bg-black/85 border border-slate-800/80 text-slate-300"
+                  title="Tampilkan daftar indikator aktif"
                 >
-                  <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: ind.color }} />
-                  <button
-                    type="button"
-                    onClick={() => onEditIndicator(ind)}
-                    className="hover:text-amber-300 text-left"
-                    title="Edit Indicator Inputs & Style"
-                  >
-                    {ind.id} ({Object.values(ind.params).join(', ')}{ind.source && ind.source !== 'close' ? `, ${ind.source}` : ''})
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${ind.visible ? 'Hide' : 'Show'} ${ind.name}`}
-                    onClick={() =>
-                      onToggleIndicatorVisibility
-                        ? onToggleIndicatorVisibility(ind.instanceId)
-                        : onUpdatePane({
-                            indicators: pane.indicators.map((item) =>
-                              item.instanceId === ind.instanceId ? { ...item, visible: !item.visible } : item
-                            ),
-                          })
-                    }
-                    className="text-slate-400 hover:text-slate-100 ml-1"
-                    title={ind.visible ? 'Hide Indicator' : 'Show Indicator'}
-                  >
-                    {ind.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Configure ${ind.name}`}
-                    onClick={() => onEditIndicator(ind)}
-                    className="text-slate-400 hover:text-amber-400"
-                    title="Indicator Settings"
-                  >
-                    <Settings2 className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${ind.name}`}
-                    onClick={() => onRemoveIndicator(ind.instanceId)}
-                    className="text-slate-400 hover:text-rose-400"
-                    title="Remove Indicator"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
+                  <span>Indikator ({pane.indicators.length})</span>
+                  <span className="text-amber-400">▾</span>
+                </button>
+              ) : (
+                <>
+                  {minimalChrome && (
+                    <button
+                      type="button"
+                      onClick={() => setHudIndicatorsExpanded(false)}
+                      className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/75 border border-slate-800 text-slate-400 hover:text-white"
+                    >
+                      <span>Tutup daftar indikator</span>
+                      <span>▴</span>
+                    </button>
+                  )}
+                  {pane.indicators.map((ind) => (
+                    <div
+                      key={ind.instanceId}
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded bg-black/70 border border-slate-800/80 ${
+                        ind.visible ? 'text-slate-200' : 'text-slate-500 opacity-60'
+                      }`}
+                    >
+                      <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: ind.color }} />
+                      <button
+                        type="button"
+                        onClick={() => onEditIndicator(ind)}
+                        className="hover:text-amber-300 text-left"
+                        title="Edit Indicator Inputs & Style"
+                      >
+                        {ind.id} ({Object.values(ind.params).join(', ')}{ind.source && ind.source !== 'close' ? `, ${ind.source}` : ''})
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${ind.visible ? 'Hide' : 'Show'} ${ind.name}`}
+                        onClick={() =>
+                          onToggleIndicatorVisibility
+                            ? onToggleIndicatorVisibility(ind.instanceId)
+                            : onUpdatePane({
+                                indicators: pane.indicators.map((item) =>
+                                  item.instanceId === ind.instanceId ? { ...item, visible: !item.visible } : item
+                                ),
+                              })
+                        }
+                        className="text-slate-400 hover:text-slate-100 ml-1"
+                        title={ind.visible ? 'Hide Indicator' : 'Show Indicator'}
+                      >
+                        {ind.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Configure ${ind.name}`}
+                        onClick={() => onEditIndicator(ind)}
+                        className="text-slate-400 hover:text-amber-400"
+                        title="Indicator Settings"
+                      >
+                        <Settings2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${ind.name}`}
+                        onClick={() => onRemoveIndicator(ind.instanceId)}
+                        className="text-slate-400 hover:text-rose-400"
+                        title="Remove Indicator"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -3225,9 +3426,13 @@ export function ChartPane({
         )}
       </div>
 
-      {/* TradingView Bottom Quick Date Range Strip + Live Clock + % / log / auto (matches video 02:10) */}
+      {/* TradingView Bottom Quick Date Range Strip + Live Clock + % / log / auto */}
       {!compact && (
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3 py-1 border-t border-slate-800/90 bg-[#0A0E17] text-[11px] font-mono text-slate-400">
+        <div
+          className={`shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/90 bg-[#0A0E17] font-mono text-slate-400 ${
+            minimalChrome ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 sm:px-3 py-1 text-[11px]'
+          }`}
+        >
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
             {(
               [
@@ -3245,7 +3450,7 @@ export function ChartPane({
                 key={label}
                 type="button"
                 onClick={() => applyRangePreset(val)}
-                className="px-2 py-0.5 rounded hover:bg-slate-800 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-800 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
                 {label}
               </button>
@@ -3298,7 +3503,9 @@ export function ChartPane({
         >
           <div
             data-testid="oscillator-header"
-            className="px-3 py-1 text-[10px] font-mono text-slate-400 flex items-center justify-between"
+            className={`px-3 text-[10px] font-mono text-slate-400 flex items-center justify-between ${
+              minimalChrome ? 'py-0.5' : 'py-1'
+            }`}
             onMouseDown={(e) => startPanForward(e, oscContainerRef.current)}
             onClickCapture={(e) => {
               if (suppressHudClickRef.current) {

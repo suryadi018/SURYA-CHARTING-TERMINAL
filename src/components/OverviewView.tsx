@@ -3,6 +3,7 @@ import { ArrowUpRight, Radio, RefreshCw } from 'lucide-react';
 import { computeMacroSentiment, formatTimeInZone, formatTimeWithSecondsInZone } from '../lib/analytics';
 import { createIndicatorInstance } from '../lib/indicators';
 import { getInstrument } from '../lib/instruments';
+import { computeIntradayVolatilityPct, getActiveTradingSessions, isQuoteStale } from '../lib/marketSession';
 import { useTerminal } from '../context/TerminalContext';
 import type { ChartPaneState, MacroCategory, UrgencyLevel } from '../types/terminal';
 import { ChartPane } from './ChartPane';
@@ -71,6 +72,10 @@ export function OverviewView() {
 
   const sentiment = useMemo(() => computeMacroSentiment(quotes), [quotes]);
   const primaryWatchlist = watchlists[0]?.symbols || HERO_SYMBOLS;
+  const sessionSnapshot = useMemo(
+    () => getActiveTradingSessions(new Date(Math.floor(nowMs / 30000) * 30000)),
+    [Math.floor(nowMs / 30000)]
+  );
 
   const upcomingHighEvents = useMemo(
     () =>
@@ -81,26 +86,48 @@ export function OverviewView() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 sbt-view-enter">
       {/* Top Macro Benchmark Strip */}
       <section aria-label="Primary macro benchmarks">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-100">
               Global Market Overview
             </h2>
             <p className="text-xs text-slate-400">
-              Where Intelligence Meets the Market · Live benchmarks and macro liquidity pulse
+              Where Intelligence Meets the Market · Live benchmarks &amp; macro liquidity pulse
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => refreshMarketQuotes()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0D131F] hover:bg-[#131B2B] border border-slate-800 text-slate-200 rounded transition-colors whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${quotesLoading ? 'animate-spin' : ''}`} />
-            Sync Quotes
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              data-testid="trading-session-strip"
+              className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-400"
+            >
+              {sessionSnapshot.sessions.map((s, idx) => (
+                <React.Fragment key={s.id}>
+                  {idx > 0 && <span className="text-slate-600" aria-hidden="true">·</span>}
+                  <span className={s.open ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
+                    {s.label} {s.open ? 'ON' : 'OFF'}
+                  </span>
+                </React.Fragment>
+              ))}
+              {sessionSnapshot.overlap && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-amber-400 font-semibold">{sessionSnapshot.overlap} Overlap</span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => refreshMarketQuotes()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0D131F] hover:bg-[#131B2B] border border-slate-800 text-slate-200 rounded transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${quotesLoading ? 'animate-spin' : ''}`} />
+              Sync Quotes
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
@@ -109,12 +136,14 @@ export function OverviewView() {
             const inst = getInstrument(sym);
             const up = (q?.changePercent ?? 0) >= 0;
             const isActive = overviewPane.symbol === sym;
+            const stale = q ? isQuoteStale(q.lastUpdated, nowMs, 5000) : false;
+            const volPct = computeIntradayVolatilityPct(q);
             return (
               <button
                 key={sym}
                 type="button"
                 onClick={() => setOverviewPane((p) => ({ ...p, symbol: sym }))}
-                className={`text-left p-3 rounded-lg border transition-colors ${
+                className={`sbt-card-interactive text-left p-3 rounded-lg border ${
                   isActive
                     ? 'bg-[#131B2B] border-amber-500/60'
                     : 'bg-[#0D131F] border-slate-800/80 hover:border-slate-700'
@@ -122,19 +151,30 @@ export function OverviewView() {
               >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono font-bold text-slate-100">{sym}</span>
-                  <span className="text-[10px] font-mono text-slate-500">
-                    {q?.feedStatus === 'LIVE_WS' ? 'WS' : q?.feedStatus === 'DISCONNECTED' ? 'OFF' : 'FEED'}
+                  <span
+                    className={`text-[10px] font-mono ${
+                      stale ? 'text-amber-400' : q?.feedStatus === 'LIVE_WS' ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {stale ? 'STALE' : q?.feedStatus === 'LIVE_WS' ? 'WS' : q?.feedStatus === 'DISCONNECTED' ? 'OFF' : '1s'}
                   </span>
                 </div>
-                <div className="mt-1.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
+                <div className="mt-1 font-mono text-lg font-semibold text-slate-100 tabular-nums">
                   {q && q.price > 0 ? q.price.toFixed(inst.decimals) : quotesLoading ? '---' : 'N/A'}
                 </div>
                 <div className="mt-0.5 flex items-center justify-between text-[11px] font-mono tabular-nums">
                   <span className={up ? 'text-emerald-400' : 'text-rose-400'}>
                     {q && q.price > 0 ? `${up ? '+' : ''}${q.changePercent.toFixed(2)}%` : '--'}
                   </span>
-                  <span className="text-slate-500 truncate max-w-[75px]">{q?.source || inst.assetClass}</span>
+                  <span className="text-slate-500">
+                    {volPct !== null ? `Rng ${volPct.toFixed(2)}%` : q?.source || inst.assetClass}
+                  </span>
                 </div>
+                {q && q.price > 0 && (
+                  <div className="mt-0.5 text-[10px] font-mono tabular-nums text-slate-500 truncate">
+                    B {q.bid.toFixed(inst.decimals)} · A {q.ask.toFixed(inst.decimals)}
+                  </div>
+                )}
               </button>
             );
           })}
@@ -272,8 +312,8 @@ export function OverviewView() {
           <div className="flex items-center justify-between mb-3 gap-2">
             <div className="flex items-center gap-2">
               <h3 className="font-display text-sm font-semibold text-slate-100">Radar Makro Terbaru (ID)</h3>
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-mono tabular-nums">
-                <Radio className="w-2.5 h-2.5 animate-pulse" />
+              <span className="inline-flex items-center gap-1 text-emerald-400 text-[10px] font-mono tabular-nums">
+                <Radio className="w-2.5 h-2.5" />
                 LIVE 1s · {formatTimeWithSecondsInZone(new Date(nowMs).toISOString(), timezone)}
               </span>
             </div>

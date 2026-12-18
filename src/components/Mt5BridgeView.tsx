@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -17,6 +17,13 @@ import {
   Unlink,
 } from 'lucide-react';
 import { formatDateInZone } from '../lib/analytics';
+import {
+  computeOrderLatency,
+  formatLatencyMs,
+  generateOrderRequestId,
+  MT5_DELIVERY_TARGET_MS,
+  summarizeMt5Latencies,
+} from '../lib/executionMetrics';
 import { getInstrument } from '../lib/instruments';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
@@ -206,6 +213,8 @@ export function Mt5BridgeView() {
   };
 
   const handleCloseLivePosition = async (mp: Mt5LivePosition) => {
+    const clientClickedAt = new Date().toISOString();
+    const requestId = generateOrderRequestId();
     setClosingTicket(mp.ticket);
     try {
       const commentPosId =
@@ -220,6 +229,8 @@ export function Mt5BridgeView() {
         stopLoss: mp.stopLoss,
         takeProfit: mp.takeProfit,
         mt5Ticket: mp.ticket,
+        clientClickedAt,
+        requestId,
       });
     } finally {
       setClosingTicket(null);
@@ -227,6 +238,7 @@ export function Mt5BridgeView() {
   };
 
   const isConfigured = Boolean(mt5Config.mt5Login && mt5Config.hasKey);
+  const latencySummary = useMemo(() => summarizeMt5Latencies(mt5Orders), [mt5Orders]);
 
   return (
     <div className="space-y-4">
@@ -514,7 +526,7 @@ export function Mt5BridgeView() {
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    mt5Telemetry.connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                    mt5Telemetry.connected ? 'bg-emerald-400' : 'bg-slate-500'
                   }`}
                 />
                 {mt5Telemetry.connected ? 'TERMINAL ONLINE' : 'MENUNGGU BRIDGE'}
@@ -598,6 +610,38 @@ export function Mt5BridgeView() {
                     ? ` · ${mt5Telemetry.marginLevel.toFixed(1)}%`
                     : ''}
                 </div>
+                <div className="font-sans text-[10px] text-slate-500 mt-0.5">
+                  Margin Used:{' '}
+                  {mt5Telemetry.margin !== undefined
+                    ? `${mt5Telemetry.currency || '$'} ${mt5Telemetry.margin.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* Measured Delivery Latency Strip */}
+            <div className="bg-[#090E18] border border-slate-800/80 rounded p-2.5 text-[11px] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">Latensi Web → Terminal MT5 (Target ≤ 3.00s)</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    latencySummary.medianToMt5Ms !== null && latencySummary.medianToMt5Ms > MT5_DELIVERY_TARGET_MS
+                      ? 'text-rose-400'
+                      : latencySummary.medianToMt5Ms !== null
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {latencySummary.measuredCount > 0
+                    ? `Median ${formatLatencyMs(latencySummary.medianToMt5Ms)} · ${latencySummary.under3sPassRate}% ≤ 3s`
+                    : 'Belum ada sampel'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 font-mono tabular-nums">
+                <span>
+                  Avg Delivery: {formatLatencyMs(latencySummary.avgToMt5Ms)} · P95: {formatLatencyMs(latencySummary.p95ToMt5Ms)}
+                </span>
+                <span>Broker Fill: {formatLatencyMs(latencySummary.avgBrokerFillMs)}</span>
               </div>
             </div>
           </div>
@@ -675,12 +719,12 @@ export function Mt5BridgeView() {
             </table>
           </div>
         ) : (
-          <div className="py-6 text-center text-xs text-slate-400">
-            {mt5Telemetry.connected
-              ? 'Tidak ada posisi aktif di MetaTrader 5 saat ini.'
-              : 'Menunggu data posisi live dari EA MT5 v1.04.'}
-          </div>
-        )}
+            <div className="py-6 text-center text-xs text-slate-400">
+              {mt5Telemetry.connected
+                ? 'Tidak ada posisi aktif di MetaTrader 5 saat ini.'
+                : 'Menunggu data posisi live dari EA MT5 v1.05.'}
+            </div>
+          )}
       </section>
 
       {/* 3-Step MT5 EA Setup Guide */}
@@ -690,10 +734,10 @@ export function Mt5BridgeView() {
             <Terminal className="w-4 h-4 text-amber-400" />
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-100">
-                Pasang Auto-Bridge v1.04 di MetaTrader 5 (500ms Ultra-Cepat)
+                Pasang Auto-Bridge v1.05 di MetaTrader 5 (250ms Ultra-Cepat)
               </h3>
               <p className="text-[11px] text-slate-400">
-                EA v1.04 mengeksekusi batch order dalam 500ms dengan auto-sesuaikan SL/TP &amp; filling mode broker, serta mengirim live posisi + floating P/L + equity ke web.
+                EA v1.05 mem-poll setiap 250ms untuk mencapai target penerimaan perintah ke terminal MT5 ≤ 3 detik (terukur), dengan auto-sesuaikan SL/TP &amp; sinkronisasi live posisi + equity 1 detik. Durasi konfirmasi akhir broker tetap mengikuti latensi VPS, likuiditas, dan server broker.
               </p>
             </div>
           </div>
@@ -800,15 +844,24 @@ export function Mt5BridgeView() {
 
       {/* MT5 Execution Queue & Receipts */}
       <section className="bg-[#0D131F] border border-slate-800/90 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-800 bg-[#090E18] flex items-center justify-between gap-2">
+        <div className="px-4 py-3 border-b border-slate-800 bg-[#090E18] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-semibold text-slate-100">
               Antrean &amp; Log Eksekusi MT5 ({mt5Orders.length})
             </h3>
             <p className="text-[11px] text-slate-400">
-              Status sinkronisasi order BUY/SELL, modifikasi SL/TP, dan Close antara Web Terminal dan MetaTrader 5.
+              Status sinkronisasi order + metrik latensi terukur Web → Terminal MT5 (target ≤ 3 detik) dan durasi konfirmasi broker secara terpisah.
             </p>
           </div>
+          {latencySummary.measuredCount > 0 && (
+            <div className="text-[11px] font-mono tabular-nums text-slate-300">
+              <span className={latencySummary.medianToMt5Ms !== null && latencySummary.medianToMt5Ms <= MT5_DELIVERY_TARGET_MS ? 'text-emerald-400' : 'text-rose-400'}>
+                Web→MT5 Median: {formatLatencyMs(latencySummary.medianToMt5Ms)}
+              </span>
+              <span className="text-slate-500"> · </span>
+              <span className="text-cyan-300">Pass ≤3s: {latencySummary.under3sPassRate}% ({latencySummary.under3sCount}/{latencySummary.measuredCount})</span>
+            </div>
+          )}
         </div>
 
         {/* Mobile Cards */}
@@ -820,25 +873,25 @@ export function Mt5BridgeView() {
           ) : (
             mt5Orders.map((ord) => {
               const dec = getInstrument(ord.symbol).decimals;
+              const lat = ord.latency?.totalToMt5Ms !== undefined ? ord.latency : computeOrderLatency(ord.timestamps);
               return (
                 <div key={`m_${ord.id}`} className="p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-slate-100">{ord.symbol}</span>
-                        <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-800 text-slate-300">
-                          {ord.action}
-                        </span>
+                        <span className="text-[10px] text-slate-300">· {ord.action}</span>
                         <span
-                          className={`px-1.5 py-0.5 text-[10px] rounded ${
-                            ord.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                          className={`text-[10px] font-semibold ${
+                            ord.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'
                           }`}
                         >
-                          {ord.side}
+                          · {ord.side}
                         </span>
                       </div>
                       <div className="font-sans text-[10px] text-slate-500 mt-0.5">
                         {formatDateInZone(ord.createdAt, timezone)} · Login {ord.mt5Login}
+                        {ord.requestId ? ` · ${ord.requestId.slice(-8)}` : ''}
                       </div>
                     </div>
 
@@ -847,7 +900,7 @@ export function Mt5BridgeView() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 bg-[#090E18] border border-slate-800/80 rounded p-2 text-[11px]">
+                  <div className="grid grid-cols-4 gap-2 bg-[#090E18] border border-slate-800/80 rounded p-2 text-[11px]">
                     <div>
                       <div className="font-sans text-[10px] text-slate-500">Lot</div>
                       <div className="text-slate-200">{ord.lotSize}</div>
@@ -859,13 +912,22 @@ export function Mt5BridgeView() {
                       </div>
                     </div>
                     <div>
+                      <div className="font-sans text-[10px] text-slate-500">Web→MT5</div>
+                      <div className={lat.exceeds3sTarget ? 'text-rose-400' : 'text-emerald-400'}>
+                        {formatLatencyMs(lat.totalToMt5Ms)}
+                      </div>
+                    </div>
+                    <div>
                       <div className="font-sans text-[10px] text-slate-500">Ticket MT5</div>
                       <div className="text-amber-300">{ord.mt5Ticket ? `#${ord.mt5Ticket}` : '—'}</div>
                     </div>
                   </div>
 
                   {ord.brokerMessage && (
-                    <div className="font-sans text-[11px] text-slate-400">{ord.brokerMessage}</div>
+                    <div className="font-sans text-[11px] text-slate-400">
+                      {ord.brokerMessage}
+                      {lat.brokerFillMs !== undefined ? ` · Broker fill ${formatLatencyMs(lat.brokerFillMs)}` : ''}
+                    </div>
                   )}
                 </div>
               );
@@ -885,6 +947,8 @@ export function Mt5BridgeView() {
                 <th className="py-2.5 px-3 font-medium text-right">Lots</th>
                 <th className="py-2.5 px-3 font-medium text-right">SL / TP</th>
                 <th className="py-2.5 px-3 font-medium">Status</th>
+                <th className="py-2.5 px-3 font-medium text-right">Web→MT5</th>
+                <th className="py-2.5 px-3 font-medium text-right">Broker Fill</th>
                 <th className="py-2.5 px-3 font-medium text-right">MT5 Ticket</th>
                 <th className="py-2.5 px-3 font-medium">Pesan</th>
               </tr>
@@ -892,17 +956,21 @@ export function Mt5BridgeView() {
             <tbody className="divide-y divide-slate-800/60 font-mono tabular-nums">
               {mt5Orders.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center font-sans text-slate-400">
+                  <td colSpan={11} className="py-8 text-center font-sans text-slate-400">
                     Belum ada perintah order MT5. Buka posisi di Advanced Chart atau Portfolio setelah Auto-Sync diaktifkan.
                   </td>
                 </tr>
               ) : (
                 mt5Orders.map((ord) => {
                   const dec = getInstrument(ord.symbol).decimals;
+                  const lat = ord.latency?.totalToMt5Ms !== undefined ? ord.latency : computeOrderLatency(ord.timestamps);
                   return (
                     <tr key={ord.id} className="hover:bg-[#131B2B]/50">
                       <td className="py-2.5 px-3 font-sans text-[11px] text-slate-400 whitespace-nowrap">
-                        {formatDateInZone(ord.createdAt, timezone)}
+                        <div>{formatDateInZone(ord.createdAt, timezone)}</div>
+                        {ord.requestId && (
+                          <div className="font-mono text-[10px] text-slate-500">{ord.requestId.slice(-10)}</div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-slate-200">{ord.action}</td>
                       <td className="py-2.5 px-3 font-bold text-slate-100">{ord.symbol}</td>
@@ -918,10 +986,29 @@ export function Mt5BridgeView() {
                           {ord.status}
                         </span>
                       </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-semibold ${
+                          lat.totalToMt5Ms === undefined
+                            ? 'text-slate-500'
+                            : lat.exceeds3sTarget
+                            ? 'text-rose-400'
+                            : 'text-emerald-400'
+                        }`}
+                        title={
+                          lat.webToBackendMs !== undefined || lat.backendToMt5Ms !== undefined
+                            ? `Web→BE: ${formatLatencyMs(lat.webToBackendMs)} | BE→MT5: ${formatLatencyMs(lat.backendToMt5Ms)}`
+                            : undefined
+                        }
+                      >
+                        {formatLatencyMs(lat.totalToMt5Ms)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-cyan-300">
+                        {formatLatencyMs(lat.brokerFillMs)}
+                      </td>
                       <td className="py-2.5 px-3 text-right text-amber-300">
                         {ord.mt5Ticket ? `#${ord.mt5Ticket}` : '—'}
                       </td>
-                      <td className="py-2.5 px-3 font-sans text-[11px] text-slate-400 max-w-[260px] truncate">
+                      <td className="py-2.5 px-3 font-sans text-[11px] text-slate-400 max-w-[240px] truncate">
                         {ord.brokerMessage || '—'}
                       </td>
                     </tr>

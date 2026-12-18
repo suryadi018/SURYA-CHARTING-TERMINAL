@@ -65,7 +65,11 @@ export function SuryaAiView() {
     setChatThreadsState,
     isGuest,
     logActivity,
+    activeSymbol,
+    activeLayout,
   } = useTerminal();
+
+  const activeTimeframe = activeLayout.panes[0]?.timeframe || '1h';
 
   const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [usage, setUsage] = useState<{ date: string; count: number }>({ date: '', count: 0 });
@@ -156,6 +160,8 @@ export function SuryaAiView() {
           imageBase64,
           imageMimeType,
           useSearch,
+          activeSymbol,
+          activeTimeframe,
         }),
       });
       const data = await safeParseJson(res);
@@ -252,7 +258,7 @@ export function SuryaAiView() {
               Institutional Macro, Technical &amp; Chart Intelligence
             </div>
             <div className="hidden sm:block text-[11px] text-slate-400">
-              Grounded in live terminal quotes, Macro Radar wire, and Economic Calendar
+              Grounded in live {activeSymbol} ({activeTimeframe}) technicals, SMC, Macro Radar, Calendar &amp; Account Telemetry
             </div>
           </div>
 

@@ -985,6 +985,64 @@ function mergeAndSortRealtimeNews(items, limit = 60) {
 // server/ai.ts
 var import_genai = require("@google/genai");
 
+// src/lib/marketSession.ts
+function isUtcHourInWindow(hourUtc, startUtc, endUtc) {
+  if (startUtc < endUtc) {
+    return hourUtc >= startUtc && hourUtc < endUtc;
+  }
+  return hourUtc >= startUtc || hourUtc < endUtc;
+}
+function getActiveTradingSessions(now = /* @__PURE__ */ new Date()) {
+  const day = now.getUTCDay();
+  const hourUtc = now.getUTCHours() + now.getUTCMinutes() / 60;
+  const weekendClosed = day === 6 || day === 5 && hourUtc >= 22 || day === 0 && hourUtc < 22;
+  if (weekendClosed) {
+    return {
+      sessions: [
+        { id: "SYDNEY", label: "Sydney", open: false, windowUtc: "22:00\u201307:00 UTC" },
+        { id: "TOKYO", label: "Tokyo", open: false, windowUtc: "00:00\u201309:00 UTC" },
+        { id: "LONDON", label: "London", open: false, windowUtc: "08:00\u201317:00 UTC" },
+        { id: "NEW_YORK", label: "New York", open: false, windowUtc: "13:00\u201322:00 UTC" }
+      ],
+      activeNames: [],
+      overlap: null,
+      liquidityRegime: "WEEKEND_CLOSED"
+    };
+  }
+  const sydneyOpen = isUtcHourInWindow(hourUtc, 22, 7);
+  const tokyoOpen = isUtcHourInWindow(hourUtc, 0, 9);
+  const londonOpen = isUtcHourInWindow(hourUtc, 8, 17);
+  const nyOpen = isUtcHourInWindow(hourUtc, 13, 22);
+  const sessions = [
+    { id: "SYDNEY", label: "Sydney", open: sydneyOpen, windowUtc: "22:00\u201307:00 UTC" },
+    { id: "TOKYO", label: "Tokyo", open: tokyoOpen, windowUtc: "00:00\u201309:00 UTC" },
+    { id: "LONDON", label: "London", open: londonOpen, windowUtc: "08:00\u201317:00 UTC" },
+    { id: "NEW_YORK", label: "New York", open: nyOpen, windowUtc: "13:00\u201322:00 UTC" }
+  ];
+  const activeNames = sessions.filter((s) => s.open).map((s) => s.label);
+  let overlap = null;
+  if (londonOpen && nyOpen) {
+    overlap = "London + New York";
+  } else if (tokyoOpen && londonOpen) {
+    overlap = "Tokyo + London";
+  } else if (sydneyOpen && tokyoOpen) {
+    overlap = "Sydney + Tokyo";
+  }
+  const liquidityRegime = londonOpen && nyOpen ? "HIGH" : londonOpen || nyOpen ? "MODERATE" : "LOW";
+  return {
+    sessions,
+    activeNames,
+    overlap,
+    liquidityRegime
+  };
+}
+function computeIntradayVolatilityPct(quote) {
+  if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) return null;
+  if (!Number.isFinite(quote.high24h) || !Number.isFinite(quote.low24h)) return null;
+  if (quote.high24h <= 0 || quote.low24h <= 0 || quote.high24h < quote.low24h) return null;
+  return Number(((quote.high24h - quote.low24h) / quote.price * 100).toFixed(2));
+}
+
 // src/lib/safeJson.ts
 function sanitizeApiKeyValue(raw) {
   if (!raw) return "";
@@ -1254,27 +1312,46 @@ Variance: ${event.variance || "N/A"}`;
 }
 async function runSuryaAiChat(params) {
   const ai = getGeminiClient();
-  const keySymbols = ["XAUUSD", "DXY", "US10Y", "US02Y", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SPX500", "VIX", "WTI"];
+  const focusSym = params.activeSymbol?.trim().toUpperCase() || "XAUUSD";
+  const focusTf = params.activeTimeframe?.trim() || "1h";
+  const keySymbols = Array.from(
+    /* @__PURE__ */ new Set([focusSym, "XAUUSD", "DXY", "US10Y", "US02Y", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SPX500", "VIX", "WTI"])
+  );
   const marketSnapshot = keySymbols.map((sym) => {
     const q = params.quotes[sym];
-    if (!q || !q.price) return `${sym}: unavailable`;
-    return `${sym}: ${q.price} (${q.changePercent >= 0 ? "+" : ""}${q.changePercent}%, ${q.source})`;
+    if (!q || !q.price) return `${sym}: DATA_TIDAK_TERSEDIA`;
+    const volPct = computeIntradayVolatilityPct(q);
+    const rangeStr = volPct !== null ? ` | 24h Range ${q.low24h}-${q.high24h} (${volPct}%)` : "";
+    return `${sym}: Last ${q.price} | Bid ${q.bid} / Ask ${q.ask} | Spd ${q.spread} (${q.changePercent >= 0 ? "+" : ""}${q.changePercent}%${rangeStr}) [${q.source} \xB7 ${q.feedStatus}]`;
   }).join("\n");
-  const newsContext = params.recentNews.slice(0, 5).map((n) => `- [${n.source}] ${n.indonesianTitle || n.originalTitle}`).join("\n");
-  const calContext = params.upcomingEvents.filter((e) => e.impact === "High").slice(0, 5).map((e) => `- ${e.currency} ${e.title} (${e.dateIso}) Prev: ${e.previous}, Fcst: ${e.forecast}, Act: ${e.actual}`).join("\n");
-  const systemInstruction = `You are SURYA AI, the institutional quantitative, technical, and macroeconomic intelligence assistant inside SURYA BAFFET TERMINAL (SBT).
-- Respond in the user's language (Indonesian or English) clearly and concisely.
-- Specialize in Macro & Fundamental Analysis (Fed, US02Y/US10Y, Real Yields, DXY, CPI/PCE/NFP), Technical & Smart Money Concepts (BOS/CHoCH, Order Blocks, FVG, Liquidity), and Chart Screenshot Analysis.
-- Ground price numbers in LIVE TERMINAL TELEMETRY below (never fabricate prices). Never present forecasts as guarantees.
+  const sessionSnap = getActiveTradingSessions();
+  const sessionSummary = sessionSnap.liquidityRegime === "WEEKEND_CLOSED" ? "FX/Spot Market Closed (Weekend)" : `Active: ${sessionSnap.activeNames.join(", ") || "Off-hours"} | Overlap: ${sessionSnap.overlap || "None"} | Liquidity Regime: ${sessionSnap.liquidityRegime}`;
+  const newsContext = params.recentNews.slice(0, 6).map((n) => `- [${n.urgency} \xB7 ${n.source}] ${n.indonesianTitle || n.originalTitle}`).join("\n");
+  const calContext = params.upcomingEvents.filter((e) => e.impact === "High").slice(0, 6).map((e) => `- ${e.currency} ${e.title} (${e.dateIso}) Prev: ${e.previous}, Fcst: ${e.forecast}, Act: ${e.actual}`).join("\n");
+  const systemInstruction = `You are SURYA AI, the institutional quantitative, technical, Smart Money Concepts (SMC), and macroeconomic intelligence engine inside SURYA BAFFET TERMINAL (SBT).
+- Respond in the user's language (Indonesian by default unless user writes in English) with decisive, structured, multi-step analytical precision.
+- Synthesize across: Market Structure (BOS/CHoCH), Liquidity, Supply & Demand, Order Blocks, Fair Value Gaps (FVG), Support/Resistance, Volume Profile POC, EMA/RSI/MACD/ATR, DXY, US10Y/US02Y Treasury yields, Economic Calendar, Macro News, and active Account/Risk Exposure.
+- STRICT GROUNDING RULE: ONLY cite prices, Bid/Ask, spreads, indicators, news headlines, and account values present in the verified telemetry sections below or uploaded screenshots.
+- If a requested symbol, price, indicator, or news event shows DATA_TIDAK_TERSEDIA or is absent below, explicitly state that the data is not available ("Data tidak tersedia di feed terminal saat ini") \u2014 NEVER invent or estimate prices or events.
+- Frame scenarios probabilistically with clear invalidation/risk context; never present forecasts as guaranteed outcomes.
 
-LIVE TERMINAL TELEMETRY:
+ACTIVE TRADING SESSION:
+${sessionSummary}
+
+LIVE TERMINAL TELEMETRY (ACTIVE FOCUS: ${focusSym} \xB7 ${focusTf}):
 ${marketSnapshot}
 
+COMPUTED TECHNICAL & SMC METRICS (${focusSym} \xB7 ${focusTf}):
+${params.technicalContext || "DATA_TIDAK_TERSEDIA \u2014 riwayat candle belum dimuat."}
+
+USER PORTFOLIO & MT5 ACCOUNT TELEMETRY:
+${params.portfolioContext || "Tidak ada posisi aktif."}
+
 LATEST MACRO RADAR:
-${newsContext || "No headlines loaded"}
+${newsContext || "DATA_TIDAK_TERSEDIA \u2014 belum ada berita termuat."}
 
 UPCOMING HIGH-IMPACT CALENDAR:
-${calContext || "No events loaded"}`;
+${calContext || "DATA_TIDAK_TERSEDIA \u2014 belum ada jadwal event."}`;
   const contents = [];
   for (const h of params.history.slice(-8)) {
     contents.push({
@@ -1889,6 +1966,18 @@ var quoteCache = {};
 var dailyStatsCache = {};
 var futuresBasisCache = {};
 var historyCache = {};
+var MAX_HISTORY_CACHE_KEYS = 120;
+function setBoundedHistoryCache(key, entry) {
+  historyCache[key] = entry;
+  const keys = Object.keys(historyCache);
+  if (keys.length > MAX_HISTORY_CACHE_KEYS) {
+    keys.sort((a, b) => historyCache[a].fetchedAt - historyCache[b].fetchedAt);
+    const removeCount = keys.length - MAX_HISTORY_CACHE_KEYS;
+    for (let i = 0; i < removeCount; i++) {
+      delete historyCache[keys[i]];
+    }
+  }
+}
 var wss = null;
 var lastWsHeartbeat = 0;
 var swissquoteInFlight = false;
@@ -2453,14 +2542,14 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
         const bars = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
         if (bars.length > 0) {
           const cutoffIndex = Math.max(15, Math.min(bars.length, pastBars.length || Math.floor(bars.length / 2)));
-          historyCache[cacheKey] = {
+          setBoundedHistoryCache(cacheKey, {
             bars,
             source: "Binance Historical Replay",
             feedStatus: "LIVE_POLL",
             fetchedAt: Date.now(),
             cutoffIndex,
             effectiveTimeframe: timeframe
-          };
+          });
           return {
             bars,
             source: "Binance Historical Replay",
@@ -2485,7 +2574,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
             volume: Number(k[5])
           }));
           const feedStatus = Date.now() - lastWsHeartbeat < 15e3 ? "LIVE_WS" : "LIVE_POLL";
-          historyCache[cacheKey] = { bars, source: "Binance Spot", feedStatus, fetchedAt: Date.now() };
+          setBoundedHistoryCache(cacheKey, { bars, source: "Binance Spot", feedStatus, fetchedAt: Date.now() });
           return { bars, source: "Binance Spot", feedStatus, lastUpdated: (/* @__PURE__ */ new Date()).toISOString() };
         }
       }
@@ -2598,14 +2687,14 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
       const idx = sliced.findIndex((b) => b.time >= endTimeSec);
       cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
     }
-    historyCache[cacheKey] = {
+    setBoundedHistoryCache(cacheKey, {
       bars: sliced,
       source: sourceLabel,
       feedStatus,
       fetchedAt: Date.now(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf
-    };
+    });
     return {
       bars: sliced,
       source: sourceLabel,
@@ -3251,7 +3340,7 @@ function generateMql5BridgeEa(options) {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.04"
+#property version   "1.05"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -3259,10 +3348,10 @@ input string InpMt5Key        = ""; // Masukkan Kata Kunci MT5 yang sama dengan 
 input string InpSymbolSuffix  = "${suffix}";
 input long   InpMagicNumber   = ${magic};
 input int    InpSlippagePts   = ${slippage};
-input int    InpPollMs        = 500; // Interval polling super cepat (ms)
+input int    InpPollMs        = 250; // Interval polling ultra-cepat (ms)
 
 datetime g_lastHeartbeat = 0;
-int      g_pollMs        = 500;
+int      g_pollMs        = 250;
 bool     g_isPolling     = false;
 
 string EscapeJson(string s)
@@ -3998,6 +4087,313 @@ async function executeMetaApiTradeIfConfigured(params) {
   }
 }
 
+// src/lib/executionMetrics.ts
+var MT5_DELIVERY_TARGET_MS = 3e3;
+function generateOrderRequestId() {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `req_${Date.now()}_${rand}`;
+}
+function safeDurationMs(startIso, endIso) {
+  if (!startIso || !endIso) return void 0;
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return void 0;
+  return Math.max(0, Math.round(end - start));
+}
+function computeOrderLatency(timestamps) {
+  if (!timestamps) return {};
+  const webToBackendMs = safeDurationMs(timestamps.clientClickedAt, timestamps.backendReceivedAt);
+  const backendToMt5Ms = safeDurationMs(timestamps.backendReceivedAt, timestamps.mt5ReceivedAt);
+  const totalToMt5Ms = safeDurationMs(timestamps.clientClickedAt, timestamps.mt5ReceivedAt) ?? backendToMt5Ms;
+  const brokerFillMs = safeDurationMs(timestamps.mt5ReceivedAt, timestamps.brokerConfirmedAt);
+  return {
+    ...webToBackendMs !== void 0 ? { webToBackendMs } : {},
+    ...backendToMt5Ms !== void 0 ? { backendToMt5Ms } : {},
+    ...totalToMt5Ms !== void 0 ? {
+      totalToMt5Ms,
+      exceeds3sTarget: totalToMt5Ms > MT5_DELIVERY_TARGET_MS
+    } : {},
+    ...brokerFillMs !== void 0 ? { brokerFillMs } : {}
+  };
+}
+
+// src/lib/indicators.ts
+function getBarSourcePrice(bar, source = "close") {
+  switch (source) {
+    case "open":
+      return bar.open;
+    case "high":
+      return bar.high;
+    case "low":
+      return bar.low;
+    case "hl2":
+      return (bar.high + bar.low) / 2;
+    case "hlc3":
+      return (bar.high + bar.low + bar.close) / 3;
+    case "ohlc4":
+      return (bar.open + bar.high + bar.low + bar.close) / 4;
+    case "close":
+    default:
+      return bar.close;
+  }
+}
+function calcEMA(bars, period, source = "close") {
+  const p = Math.max(1, Math.floor(period));
+  if (bars.length < p) return [];
+  const k = 2 / (p + 1);
+  let ema = 0;
+  for (let i = 0; i < p; i++) ema += getBarSourcePrice(bars[i], source);
+  ema /= p;
+  const out = [{ time: bars[p - 1].time, value: ema }];
+  for (let i = p; i < bars.length; i++) {
+    ema = getBarSourcePrice(bars[i], source) * k + ema * (1 - k);
+    out.push({ time: bars[i].time, value: ema });
+  }
+  return out;
+}
+function calcATR(bars, period = 14) {
+  const p = Math.max(1, Math.floor(period));
+  if (bars.length < 2) return [];
+  const trs = [];
+  for (let i = 0; i < bars.length; i++) {
+    if (i === 0) {
+      trs.push(bars[i].high - bars[i].low);
+    } else {
+      const hl = bars[i].high - bars[i].low;
+      const hc = Math.abs(bars[i].high - bars[i - 1].close);
+      const lc = Math.abs(bars[i].low - bars[i - 1].close);
+      trs.push(Math.max(hl, hc, lc));
+    }
+  }
+  if (trs.length < p) return [];
+  let atr = trs.slice(0, p).reduce((a, b) => a + b, 0) / p;
+  const out = [{ time: bars[p - 1].time, value: atr }];
+  for (let i = p; i < bars.length; i++) {
+    atr = (atr * (p - 1) + trs[i]) / p;
+    out.push({ time: bars[i].time, value: atr });
+  }
+  return out;
+}
+function calcRSI(bars, period = 14, source = "close") {
+  const p = Math.max(1, Math.floor(period));
+  if (bars.length <= p) return [];
+  let gains = 0;
+  let losses = 0;
+  for (let i = 1; i <= p; i++) {
+    const diff = getBarSourcePrice(bars[i], source) - getBarSourcePrice(bars[i - 1], source);
+    if (diff >= 0) gains += diff;
+    else losses -= diff;
+  }
+  let avgGain = gains / p;
+  let avgLoss = losses / p;
+  const out = [];
+  const rs0 = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  out.push({ time: bars[p].time, value: rs0 });
+  for (let i = p + 1; i < bars.length; i++) {
+    const diff = getBarSourcePrice(bars[i], source) - getBarSourcePrice(bars[i - 1], source);
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (p - 1) + gain) / p;
+    avgLoss = (avgLoss * (p - 1) + loss) / p;
+    const rsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    out.push({ time: bars[i].time, value: rsi });
+  }
+  return out;
+}
+function calcMACD(bars, fast = 12, slow = 26, signal = 9, source = "close") {
+  const fastEma = calcEMA(bars, fast, source);
+  const slowEma = calcEMA(bars, slow, source);
+  const fastMap = new Map(fastEma.map((p) => [p.time, p.value]));
+  const macdLine = [];
+  for (const s of slowEma) {
+    const f = fastMap.get(s.time);
+    if (f !== void 0) {
+      macdLine.push({ time: s.time, value: f - s.value });
+    }
+  }
+  const sigP = Math.max(1, Math.floor(signal));
+  const signalLine = [];
+  const histogram = [];
+  if (macdLine.length >= sigP) {
+    const k = 2 / (sigP + 1);
+    let ema = macdLine.slice(0, sigP).reduce((a, b) => a + b.value, 0) / sigP;
+    signalLine.push({ time: macdLine[sigP - 1].time, value: ema });
+    const h0 = macdLine[sigP - 1].value - ema;
+    histogram.push({ time: macdLine[sigP - 1].time, value: h0, color: h0 >= 0 ? "#10B981" : "#EF4444" });
+    for (let i = sigP; i < macdLine.length; i++) {
+      ema = macdLine[i].value * k + ema * (1 - k);
+      signalLine.push({ time: macdLine[i].time, value: ema });
+      const h = macdLine[i].value - ema;
+      histogram.push({ time: macdLine[i].time, value: h, color: h >= 0 ? "#10B981" : "#EF4444" });
+    }
+  }
+  return { macdLine, signalLine, histogram };
+}
+function calcVolumeProfile(bars, bins = 24) {
+  if (bars.length === 0) return [];
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const b of bars) {
+    if (b.low < minP) minP = b.low;
+    if (b.high > maxP) maxP = b.high;
+  }
+  if (maxP <= minP) return [];
+  const n = Math.max(6, Math.min(48, Math.floor(bins)));
+  const step = (maxP - minP) / n;
+  const vols = new Array(n).fill(0);
+  for (const b of bars) {
+    const idx = Math.min(n - 1, Math.max(0, Math.floor((b.close - minP) / step)));
+    vols[idx] += Math.max(1, b.volume);
+  }
+  const maxVol = Math.max(...vols);
+  return vols.map((volume, idx) => ({
+    priceLow: minP + idx * step,
+    priceHigh: minP + (idx + 1) * step,
+    priceMid: minP + (idx + 0.5) * step,
+    volume,
+    isPOC: volume === maxVol && maxVol > 0
+  }));
+}
+function calcPivotPoints(bars, lookback = 24) {
+  if (bars.length === 0) return null;
+  const slice = bars.slice(-Math.max(2, Math.min(bars.length, lookback)));
+  const high = Math.max(...slice.map((b) => b.high));
+  const low = Math.min(...slice.map((b) => b.low));
+  const close = slice[slice.length - 1].close;
+  const P = (high + low + close) / 3;
+  return {
+    P,
+    R1: 2 * P - low,
+    R2: P + (high - low),
+    S1: 2 * P - high,
+    S2: P - (high - low)
+  };
+}
+function detectMarketStructure(bars, pivotLen = 5) {
+  const markers = [];
+  const zones = [];
+  if (bars.length < pivotLen * 2 + 2) return { markers, zones };
+  let lastSwingHigh = null;
+  let lastSwingLow = null;
+  let trend = null;
+  for (let i = pivotLen; i < bars.length - pivotLen; i++) {
+    let isHigh = true;
+    let isLow = true;
+    for (let j = i - pivotLen; j <= i + pivotLen; j++) {
+      if (j === i) continue;
+      if (bars[j].high >= bars[i].high) isHigh = false;
+      if (bars[j].low <= bars[i].low) isLow = false;
+    }
+    if (isHigh) {
+      if (lastSwingHigh && bars[i].high > lastSwingHigh.price) {
+        const isChoch = trend === "BEAR";
+        markers.push({
+          time: bars[i].time,
+          position: "aboveBar",
+          color: isChoch ? "#F59E0B" : "#10B981",
+          shape: "arrowUp",
+          text: isChoch ? "CHoCH" : "BOS"
+        });
+        trend = "BULL";
+        for (let k = i - 1; k >= Math.max(0, lastSwingHigh.idx); k--) {
+          if (bars[k].close < bars[k].open) {
+            zones.push({
+              id: `ob_bull_${bars[k].time}`,
+              label: "Bull OB",
+              top: bars[k].high,
+              bottom: bars[k].low,
+              startTime: bars[k].time,
+              endTime: bars[bars.length - 1].time,
+              color: "rgba(16, 185, 129, 0.16)",
+              kind: "OB_BULL"
+            });
+            break;
+          }
+        }
+      }
+      lastSwingHigh = { idx: i, price: bars[i].high };
+    }
+    if (isLow) {
+      if (lastSwingLow && bars[i].low < lastSwingLow.price) {
+        const isChoch = trend === "BULL";
+        markers.push({
+          time: bars[i].time,
+          position: "belowBar",
+          color: isChoch ? "#F59E0B" : "#EF4444",
+          shape: "arrowDown",
+          text: isChoch ? "CHoCH" : "BOS"
+        });
+        trend = "BEAR";
+        for (let k = i - 1; k >= Math.max(0, lastSwingLow.idx); k--) {
+          if (bars[k].close > bars[k].open) {
+            zones.push({
+              id: `ob_bear_${bars[k].time}`,
+              label: "Bear OB",
+              top: bars[k].high,
+              bottom: bars[k].low,
+              startTime: bars[k].time,
+              endTime: bars[bars.length - 1].time,
+              color: "rgba(239, 68, 68, 0.16)",
+              kind: "OB_BEAR"
+            });
+            break;
+          }
+        }
+      }
+      lastSwingLow = { idx: i, price: bars[i].low };
+    }
+  }
+  const endTime = bars[bars.length - 1].time;
+  for (let i = Math.max(2, bars.length - 60); i < bars.length; i++) {
+    const b0 = bars[i - 2];
+    const b2 = bars[i];
+    if (b2.low > b0.high) {
+      zones.push({
+        id: `fvg_bull_${b2.time}`,
+        label: "Bull FVG",
+        top: b2.low,
+        bottom: b0.high,
+        startTime: b0.time,
+        endTime,
+        color: "rgba(6, 182, 212, 0.14)",
+        kind: "FVG_BULL"
+      });
+    } else if (b2.high < b0.low) {
+      zones.push({
+        id: `fvg_bear_${b2.time}`,
+        label: "Bear FVG",
+        top: b0.low,
+        bottom: b2.high,
+        startTime: b0.time,
+        endTime,
+        color: "rgba(245, 158, 11, 0.14)",
+        kind: "FVG_BEAR"
+      });
+    }
+  }
+  return { markers, zones: zones.slice(-10) };
+}
+function detectSupportResistance(bars, lookback = 80) {
+  const slice = bars.slice(-Math.min(bars.length, lookback));
+  if (slice.length < 10) return [];
+  const swings = [];
+  for (let i = 3; i < slice.length - 3; i++) {
+    const isH = slice[i].high >= slice[i - 1].high && slice[i].high >= slice[i + 1].high && slice[i].high >= slice[i - 2].high && slice[i].high >= slice[i + 2].high;
+    const isL = slice[i].low <= slice[i - 1].low && slice[i].low <= slice[i + 1].low && slice[i].low <= slice[i - 2].low && slice[i].low <= slice[i + 2].low;
+    if (isH) swings.push(slice[i].high);
+    if (isL) swings.push(slice[i].low);
+  }
+  const lastClose = slice[slice.length - 1].close;
+  const threshold = lastClose * 4e-3;
+  const levels = [];
+  for (const s of swings) {
+    if (!levels.some((l) => Math.abs(l - s) < threshold)) {
+      levels.push(s);
+    }
+  }
+  return levels.slice(-6);
+}
+
 // firebase-applet-config.json
 var firebase_applet_config_default = {
   projectId: "gen-lang-client-0959185750",
@@ -4356,11 +4752,24 @@ function createApiApp() {
         });
         return;
       }
-      const { threadId, message, history: clientHistory, threadTitle, imageBase64, imageMimeType, useSearch } = req.body || {};
+      const {
+        threadId,
+        message,
+        history: clientHistory,
+        threadTitle,
+        imageBase64,
+        imageMimeType,
+        useSearch,
+        activeSymbol: rawActiveSymbol,
+        activeTimeframe: rawActiveTf
+      } = req.body || {};
       if (!message || !String(message).trim()) {
         res.status(400).json({ error: "Message text is required." });
         return;
       }
+      const activeSymbol = typeof rawActiveSymbol === "string" && rawActiveSymbol.trim() ? rawActiveSymbol.trim().toUpperCase().slice(0, 24) : "XAUUSD";
+      const validTimeframes = ["1m", "3m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1D", "1W", "1M"];
+      const activeTimeframe = validTimeframes.includes(rawActiveTf) ? rawActiveTf : "1h";
       let thread = ws.chatThreads.find((t) => t.id === threadId);
       if (!thread) {
         const restoredMessages = Array.isArray(clientHistory) ? clientHistory.slice(-16).filter(
@@ -4390,7 +4799,7 @@ function createApiApp() {
         createdAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       if (Object.keys(getCachedQuotesMap()).length === 0) {
-        await getQuotesForSymbols(["XAUUSD", "DXY", "EURUSD", "BTCUSD", "US10Y"]).catch(() => {
+        await getQuotesForSymbols([activeSymbol, "XAUUSD", "DXY", "EURUSD", "BTCUSD", "US10Y"]).catch(() => {
         });
       }
       const quotes = getCachedQuotesMap();
@@ -4404,6 +4813,65 @@ function createApiApp() {
         fetchEconomicCalendar(false).catch(() => {
         });
       }
+      let technicalContext = "DATA_TIDAK_TERSEDIA \u2014 riwayat OHLCV belum tersedia.";
+      try {
+        const hist = await fetchChartHistory(activeSymbol, activeTimeframe, 200);
+        if (hist.bars.length >= 20) {
+          const bars = hist.bars;
+          const dec = getInstrument(activeSymbol).decimals;
+          const lastBar = bars[bars.length - 1];
+          const ema20 = calcEMA(bars, 20);
+          const ema50 = calcEMA(bars, 50);
+          const ema200 = calcEMA(bars, 200);
+          const rsi14 = calcRSI(bars, 14);
+          const macd = calcMACD(bars, 12, 26, 9);
+          const atr14 = calcATR(bars, 14);
+          const pivots = calcPivotPoints(bars, 24);
+          const sr = detectSupportResistance(bars, 80);
+          const smc = detectMarketStructure(bars, 5);
+          const vp = calcVolumeProfile(bars, 24);
+          const poc = vp.find((b) => b.isPOC);
+          const lastEma20 = ema20.at(-1)?.value;
+          const lastEma50 = ema50.at(-1)?.value;
+          const lastEma200 = ema200.at(-1)?.value;
+          const lastRsi = rsi14.at(-1)?.value;
+          const lastMacd = macd.macdLine.at(-1)?.value;
+          const lastMacdSig = macd.signalLine.at(-1)?.value;
+          const lastMacdHist = macd.histogram.at(-1)?.value;
+          const lastAtr = atr14.at(-1)?.value;
+          const recentEvents = smc.markers.slice(-4).map((m) => `${m.text} (${m.position === "aboveBar" ? "Bullish High" : "Bearish Low"})`).join(", ");
+          const activeZones = smc.zones.slice(-6).map((z) => `${z.label} [${z.bottom.toFixed(dec)} - ${z.top.toFixed(dec)}]`).join(", ");
+          technicalContext = [
+            `Last Close (${activeTimeframe}, ${hist.source}): ${lastBar.close.toFixed(dec)} (H ${lastBar.high.toFixed(dec)} / L ${lastBar.low.toFixed(dec)})`,
+            `EMA(20): ${lastEma20 !== void 0 ? lastEma20.toFixed(dec) : "N/A"} | EMA(50): ${lastEma50 !== void 0 ? lastEma50.toFixed(dec) : "N/A"} | EMA(200): ${lastEma200 !== void 0 ? lastEma200.toFixed(dec) : "N/A"}`,
+            `RSI(14): ${lastRsi !== void 0 ? lastRsi.toFixed(2) : "N/A"} | ATR(14): ${lastAtr !== void 0 ? lastAtr.toFixed(dec) : "N/A"}`,
+            `MACD(12,26,9): Line ${lastMacd !== void 0 ? lastMacd.toFixed(4) : "N/A"} | Signal ${lastMacdSig !== void 0 ? lastMacdSig.toFixed(4) : "N/A"} | Hist ${lastMacdHist !== void 0 ? lastMacdHist.toFixed(4) : "N/A"}`,
+            pivots ? `Pivots: P ${pivots.P.toFixed(dec)} | R1 ${pivots.R1.toFixed(dec)} | R2 ${pivots.R2.toFixed(dec)} | S1 ${pivots.S1.toFixed(dec)} | S2 ${pivots.S2.toFixed(dec)}` : "Pivots: N/A",
+            `S/R Levels: ${sr.length > 0 ? sr.map((v) => v.toFixed(dec)).join(", ") : "N/A"}`,
+            `Volume Profile POC: ${poc ? poc.priceMid.toFixed(dec) : "N/A"}`,
+            `Recent Structure (BOS/CHoCH): ${recentEvents || "No recent structural break"}`,
+            `Active SMC Zones (OB/FVG): ${activeZones || "None detected"}`
+          ].join("\n");
+        }
+      } catch {
+      }
+      const openWebPositions = ws.positions.filter((p) => p.status === "OPEN").slice(0, 6);
+      const mt5Live = computeLiveMt5Telemetry(ws);
+      const portfolioLines = [];
+      if (mt5Live.connected) {
+        portfolioLines.push(
+          `MT5 Live (${ws.mt5Config.mt5Login}): Balance ${mt5Live.currency || "$"}${mt5Live.balance ?? "N/A"} | Equity ${mt5Live.currency || "$"}${mt5Live.equity ?? "N/A"} | Floating P/L ${mt5Live.floatingProfit ?? "N/A"} | Free Margin ${mt5Live.marginFree ?? "N/A"} | Open MT5 Pos: ${mt5Live.openPositionsCount ?? 0}`
+        );
+      } else {
+        portfolioLines.push("MT5 Live: Tidak terhubung saat ini.");
+      }
+      if (openWebPositions.length > 0) {
+        portfolioLines.push(
+          `Open Web Positions (${openWebPositions.length}): ${openWebPositions.map((p) => `${p.symbol} ${p.side} ${p.lotSize}lot @ ${p.entryPrice} (SL ${p.stopLoss}, TP ${p.takeProfit})`).join("; ")}`
+        );
+      } else {
+        portfolioLines.push("Open Web Positions: 0");
+      }
       const aiRes = await runSuryaAiChat({
         message: String(message),
         history: thread.messages.map((m) => ({ role: m.role, content: m.content })),
@@ -4412,7 +4880,11 @@ function createApiApp() {
         quotes,
         recentNews: getNewsSnapshot().items,
         upcomingEvents: calData.events,
-        useSearch: Boolean(useSearch)
+        useSearch: Boolean(useSearch),
+        activeSymbol,
+        activeTimeframe,
+        technicalContext,
+        portfolioContext: portfolioLines.join("\n")
       });
       const assistantMsg = {
         id: `msg_${Date.now()}_a`,
@@ -4731,6 +5203,7 @@ function createApiApp() {
     }
   });
   app.post("/api/mt5/orders", async (req, res) => {
+    const backendReceivedAt = (/* @__PURE__ */ new Date()).toISOString();
     try {
       markMt5BrowserActive();
       const uid = await resolveRequestUserId(req);
@@ -4743,6 +5216,16 @@ function createApiApp() {
         return;
       }
       const body = req.body || {};
+      const rawRequestId = typeof body.requestId === "string" ? body.requestId.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 96) : "";
+      if (rawRequestId) {
+        const existing = ws.mt5Orders.find((o) => o.requestId === rawRequestId);
+        if (existing) {
+          res.status(200).json({ order: existing, deduplicated: true });
+          return;
+        }
+      }
+      const requestId = rawRequestId || generateOrderRequestId();
+      const clientClickedAt = typeof body.clientClickedAt === "string" && Number.isFinite(Date.parse(body.clientClickedAt)) ? new Date(Date.parse(body.clientClickedAt)).toISOString() : void 0;
       const validActions = ["OPEN", "MODIFY_SLTP", "CLOSE"];
       const action = validActions.includes(body.action) ? body.action : "OPEN";
       const positionId = String(body.positionId || `pos_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
@@ -4760,9 +5243,15 @@ function createApiApp() {
       const prevTicket = Number.isFinite(requestedTicket) && requestedTicket > 0 ? Math.trunc(requestedTicket) : ws.mt5Orders.find(
         (o) => o.positionId === positionId && typeof o.mt5Ticket === "number" && o.mt5Ticket > 0
       )?.mt5Ticket;
-      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const queuedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const initialTimestamps = {
+        ...clientClickedAt ? { clientClickedAt } : {},
+        backendReceivedAt,
+        queuedAt
+      };
       const order = {
         id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        requestId,
         positionId,
         mt5Login: cfg.mt5Login,
         action,
@@ -4775,8 +5264,10 @@ function createApiApp() {
         status: "PENDING",
         ...prevTicket ? { mt5Ticket: prevTicket } : {},
         brokerMessage: cfg.executionMode === "METAAPI_CLOUD" ? "Submitting to MetaApi Cloud..." : "Menunggu polling MT5 Bridge EA...",
-        createdAt: nowIso,
-        updatedAt: nowIso
+        timestamps: initialTimestamps,
+        latency: computeOrderLatency(initialTimestamps),
+        createdAt: queuedAt,
+        updatedAt: queuedAt
       };
       if (cfg.executionMode === "METAAPI_CLOUD") {
         const metaRes = await executeMetaApiTradeIfConfigured({
@@ -4785,10 +5276,18 @@ function createApiApp() {
           order
         });
         if (metaRes.attempted) {
+          const doneIso = (/* @__PURE__ */ new Date()).toISOString();
           order.status = metaRes.executed ? "EXECUTED" : "FAILED";
           if (metaRes.mt5Ticket) order.mt5Ticket = metaRes.mt5Ticket;
           order.brokerMessage = metaRes.brokerMessage.slice(0, 300);
-          order.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+          order.timestamps = {
+            ...order.timestamps,
+            mt5ReceivedAt: queuedAt,
+            brokerConfirmedAt: doneIso,
+            webUpdatedAt: doneIso
+          };
+          order.latency = computeOrderLatency(order.timestamps);
+          order.updatedAt = doneIso;
         }
       }
       ws.mt5Orders = [order, ...ws.mt5Orders].slice(0, 150);
@@ -4863,7 +5362,6 @@ function createApiApp() {
     const b = req.body || {};
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const { hasMetrics, metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
-    const recommendedPollMs = isMt5BrowserActive() ? 500 : 2500;
     let reconciled = false;
     const livePositions = match.workspace.mt5Telemetry.positions || [];
     if (livePositions.length > 0) {
@@ -4879,12 +5377,19 @@ function createApiApp() {
           ord.mt5Ticket = liveMatch.ticket;
           if (liveMatch.openPrice > 0) ord.executedPrice = liveMatch.openPrice;
           ord.brokerMessage = `Tereksekusi #${liveMatch.ticket} (live sync MT5)`;
+          ord.timestamps = {
+            ...ord.timestamps || {},
+            mt5ReceivedAt: ord.timestamps?.mt5ReceivedAt || nowIso,
+            brokerConfirmedAt: nowIso
+          };
+          ord.latency = computeOrderLatency(ord.timestamps);
           ord.updatedAt = nowIso;
           reconciled = true;
         }
       }
     }
     const pendingOrders = [...match.workspace.mt5Orders].reverse().filter((o) => o.status === "PENDING").slice(0, 10);
+    const recommendedPollMs = pendingOrders.length > 0 ? 250 : isMt5BrowserActive() ? 250 : 2e3;
     if (pendingOrders.length === 0) {
       await saveStoreAsync({ skipKv: !(reconciled || hasMetrics && metricsChanged), forceKv: reconciled });
       res.json({ hasOrder: false, pollIntervalMs: recommendedPollMs });
@@ -4892,12 +5397,18 @@ function createApiApp() {
     }
     for (const ord of pendingOrders) {
       ord.status = "SENT";
+      ord.timestamps = {
+        ...ord.timestamps || {},
+        mt5ReceivedAt: ord.timestamps?.mt5ReceivedAt || nowIso
+      };
+      ord.latency = computeOrderLatency(ord.timestamps);
       ord.updatedAt = nowIso;
       ord.brokerMessage = "Dikirim ke terminal MT5...";
     }
     await saveStoreAsync({ forceKv: true });
     const formattedOrders = pendingOrders.map((ord) => ({
       id: ord.id,
+      requestId: ord.requestId,
       positionId: ord.positionId,
       action: ord.action,
       symbol: resolveBrokerSymbol(ord.symbol, match.workspace.mt5Config.symbolSuffix),
@@ -4945,6 +5456,12 @@ function createApiApp() {
     } else {
       order.brokerMessage = executed ? "Tereksekusi di MT5" : "Eksekusi MT5 gagal";
     }
+    order.timestamps = {
+      ...order.timestamps || {},
+      mt5ReceivedAt: order.timestamps?.mt5ReceivedAt || nowIso,
+      brokerConfirmedAt: nowIso
+    };
+    order.latency = computeOrderLatency(order.timestamps);
     order.updatedAt = nowIso;
     await saveStoreAsync({ forceKv: true });
     res.json({ ok: true, order });

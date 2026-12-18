@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Bell, LineChart, Plus, Search, Trash2 } from 'lucide-react';
 import { INSTRUMENTS, getInstrument } from '../lib/instruments';
 import { formatTimeInZone } from '../lib/analytics';
+import { computeIntradayVolatilityPct, getQuoteAgeSeconds, isQuoteStale } from '../lib/marketSession';
 import { useTerminal } from '../context/TerminalContext';
 import type { AssetClass } from '../types/terminal';
 
@@ -25,6 +26,12 @@ export function MarketWatchView() {
   const [assetFilter, setAssetFilter] = useState<'ALL' | AssetClass>('ALL');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'watchlist' | 'all'>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 2000);
+    return () => clearInterval(id);
+  }, []);
 
   const activeWatchlist = watchlists.find((w) => w.id === activeWlId) || watchlists[0];
 
@@ -204,15 +211,16 @@ export function MarketWatchView() {
             const q = quotes[inst.symbol];
             const inWl = activeWatchlist?.symbols.includes(inst.symbol);
             const up = (q?.changePercent ?? 0) >= 0;
+            const volPct = computeIntradayVolatilityPct(q);
+            const stale = q ? isQuoteStale(q.lastUpdated, nowMs, 5000) : false;
+            const ageSec = q ? getQuoteAgeSeconds(q.lastUpdated, nowMs) : null;
             return (
               <div key={`m_${inst.symbol}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-sm text-slate-100">{inst.symbol}</span>
-                      <span className="text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-[#131B2B]">
-                        {inst.assetClass}
-                      </span>
+                      <span className="text-[10px] text-slate-500">· {inst.assetClass}</span>
                     </div>
                     <div className="font-sans text-[11px] text-slate-400 truncate">{inst.name}</div>
                   </div>
@@ -222,6 +230,7 @@ export function MarketWatchView() {
                     </div>
                     <div className={`text-[11px] font-semibold ${up ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {q && q.price > 0 ? `${up ? '+' : ''}${q.changePercent.toFixed(2)}%` : '--'}
+                      {volPct !== null ? ` · Rng ${volPct.toFixed(2)}%` : ''}
                     </div>
                   </div>
                 </div>
@@ -237,8 +246,8 @@ export function MarketWatchView() {
                 </div>
 
                 <div className="flex items-center justify-between gap-2 font-sans">
-                  <div className="text-[10px] text-emerald-400/90 font-mono truncate">
-                    {q ? `${q.marketOpen ? 'Open' : 'Closed'} · ${q.source}` : 'Connecting'}
+                  <div className={`text-[10px] font-mono truncate ${stale ? 'text-amber-400' : 'text-emerald-400/90'}`}>
+                    {q ? `${q.marketOpen ? 'Open' : 'Closed'} · ${q.source}${stale && ageSec !== null ? ` · STALE (${ageSec}s)` : ''}` : 'Connecting'}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {viewMode === 'watchlist' && (
@@ -305,6 +314,7 @@ export function MarketWatchView() {
                 <th className="py-2.5 px-3 font-medium text-right">Bid / Ask</th>
                 <th className="py-2.5 px-3 font-medium text-right">Spread</th>
                 <th className="py-2.5 px-3 font-medium text-right">Change %</th>
+                <th className="py-2.5 px-3 font-medium text-right">Vol %</th>
                 <th className="py-2.5 px-3 font-medium text-right">Day High / Low</th>
                 <th className="py-2.5 px-3 font-medium text-right">Volume</th>
                 <th className="py-2.5 px-3 font-medium">Status &amp; Source</th>
@@ -316,6 +326,9 @@ export function MarketWatchView() {
                 const q = quotes[inst.symbol];
                 const inWl = activeWatchlist?.symbols.includes(inst.symbol);
                 const up = (q?.changePercent ?? 0) >= 0;
+                const volPct = computeIntradayVolatilityPct(q);
+                const stale = q ? isQuoteStale(q.lastUpdated, nowMs, 5000) : false;
+                const ageSec = q ? getQuoteAgeSeconds(q.lastUpdated, nowMs) : null;
                 return (
                   <tr key={inst.symbol} className="hover:bg-[#131B2B]/60 transition-colors">
                     <td className="py-2.5 px-3">
@@ -335,6 +348,9 @@ export function MarketWatchView() {
                     <td className={`py-2.5 px-3 text-right font-semibold ${up ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {q && q.price > 0 ? `${up ? '+' : ''}${q.changePercent.toFixed(2)}%` : '--'}
                     </td>
+                    <td className="py-2.5 px-3 text-right text-amber-300/90">
+                      {volPct !== null ? `${volPct.toFixed(2)}%` : '--'}
+                    </td>
                     <td className="py-2.5 px-3 text-right text-slate-300">
                       {q && q.price > 0 ? `${q.high24h.toFixed(inst.decimals)} / ${q.low24h.toFixed(inst.decimals)}` : '--'}
                     </td>
@@ -345,8 +361,10 @@ export function MarketWatchView() {
                       <div className="text-slate-300">
                         {q ? `${q.marketOpen ? 'Open' : 'Closed'} · ${q.source}` : 'Connecting'}
                       </div>
-                      <div className="text-[10px] font-mono text-emerald-400/90 tabular-nums">
-                        {q?.feedStatus === 'LIVE_WS'
+                      <div className={`text-[10px] font-mono tabular-nums ${stale ? 'text-amber-400' : 'text-emerald-400/90'}`}>
+                        {stale && ageSec !== null
+                          ? `Stale (${ageSec}s)`
+                          : q?.feedStatus === 'LIVE_WS'
                           ? 'Real-time 1s WS'
                           : q?.feedStatus === 'DELAYED_POLL'
                           ? 'Live 1s Feed'

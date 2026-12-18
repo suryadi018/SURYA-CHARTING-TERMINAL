@@ -8,11 +8,35 @@ import { fetchMacroNews, getNewsSnapshot, setOnNewsTranslatedCallback } from './
 const quoteCache: Record<string, MarketQuote> = {};
 const dailyStatsCache: Record<string, { prevClose: number; high24h: number; low24h: number; volume: number; marketOpen: boolean }> = {};
 const futuresBasisCache: Record<string, { basis: number; updatedAt: number }> = {};
-const historyCache: Record<string, { bars: OHLCVBar[]; source: string; feedStatus: FeedStatus; fetchedAt: number; cutoffIndex?: number; effectiveTimeframe?: Timeframe }> = {};
+type HistoryCacheEntry = {
+  bars: OHLCVBar[];
+  source: string;
+  feedStatus: FeedStatus;
+  fetchedAt: number;
+  cutoffIndex?: number;
+  effectiveTimeframe?: Timeframe;
+};
+const historyCache: Record<string, HistoryCacheEntry> = {};
+const MAX_HISTORY_CACHE_KEYS = 120;
+
+function setBoundedHistoryCache(key: string, entry: HistoryCacheEntry) {
+  historyCache[key] = entry;
+  const keys = Object.keys(historyCache);
+  if (keys.length > MAX_HISTORY_CACHE_KEYS) {
+    keys.sort((a, b) => historyCache[a].fetchedAt - historyCache[b].fetchedAt);
+    const removeCount = keys.length - MAX_HISTORY_CACHE_KEYS;
+    for (let i = 0; i < removeCount; i++) {
+      delete historyCache[keys[i]];
+    }
+  }
+}
 
 let wss: WebSocketServer | null = null;
 let binanceWs: WebSocket | null = null;
 let lastWsHeartbeat = 0;
+let wsReconnectAttempt = 0;
+let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let wsWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 let swissquoteInFlight = false;
 let cryptoFastInFlight = false;
 let yahooLoopInFlight = false;
@@ -651,14 +675,14 @@ export async function fetchChartHistory(
 
         if (bars.length > 0) {
           const cutoffIndex = Math.max(15, Math.min(bars.length, pastBars.length || Math.floor(bars.length / 2)));
-          historyCache[cacheKey] = {
+          setBoundedHistoryCache(cacheKey, {
             bars,
             source: 'Binance Historical Replay',
             feedStatus: 'LIVE_POLL',
             fetchedAt: Date.now(),
             cutoffIndex,
             effectiveTimeframe: timeframe,
-          };
+          });
           return {
             bars,
             source: 'Binance Historical Replay',
@@ -683,7 +707,7 @@ export async function fetchChartHistory(
             volume: Number(k[5]),
           }));
           const feedStatus: FeedStatus = Date.now() - lastWsHeartbeat < 15000 ? 'LIVE_WS' : 'LIVE_POLL';
-          historyCache[cacheKey] = { bars, source: 'Binance Spot', feedStatus, fetchedAt: Date.now() };
+          setBoundedHistoryCache(cacheKey, { bars, source: 'Binance Spot', feedStatus, fetchedAt: Date.now() });
           return { bars, source: 'Binance Spot', feedStatus, lastUpdated: new Date().toISOString() };
         }
       }
@@ -820,14 +844,14 @@ export async function fetchChartHistory(
       cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
     }
 
-    historyCache[cacheKey] = {
+    setBoundedHistoryCache(cacheKey, {
       bars: sliced,
       source: sourceLabel,
       feedStatus,
       fetchedAt: Date.now(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf,
-    };
+    });
     return {
       bars: sliced,
       source: sourceLabel,
@@ -861,6 +885,17 @@ export async function fetchChartHistory(
 // ==========================================
 // 4. REAL-TIME 1-SECOND WEBSOCKET ENGINE
 // ==========================================
+function scheduleUpstreamCryptoReconnect() {
+  if (wsReconnectTimer) return;
+  wsReconnectAttempt += 1;
+  const baseMs = Math.min(60_000, 2000 * 2 ** Math.min(wsReconnectAttempt - 1, 5));
+  const jitterMs = Math.round(Math.random() * 1200);
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null;
+    connectUpstreamCryptoStream();
+  }, baseMs + jitterMs);
+}
+
 function connectUpstreamCryptoStream() {
   const streams = INSTRUMENTS.filter((i) => i.binanceSymbol)
     .flatMap((i) => [
@@ -871,9 +906,13 @@ function connectUpstreamCryptoStream() {
   const url = `wss://data-stream.binance.vision/stream?streams=${streams}`;
 
   try {
+    if (binanceWs && (binanceWs.readyState === WebSocket.OPEN || binanceWs.readyState === WebSocket.CONNECTING)) {
+      binanceWs.terminate();
+    }
     binanceWs = new WebSocket(url);
     binanceWs.on('open', () => {
       lastWsHeartbeat = Date.now();
+      wsReconnectAttempt = 0;
       console.log('[MarketWS] Connected to Binance Vision live sub-second crypto stream');
     });
     binanceWs.on('message', (raw) => {
@@ -952,10 +991,10 @@ function connectUpstreamCryptoStream() {
       // Quietly fallback to polling
     });
     binanceWs.on('close', () => {
-      setTimeout(connectUpstreamCryptoStream, 10000);
+      scheduleUpstreamCryptoReconnect();
     });
   } catch {
-    setTimeout(connectUpstreamCryptoStream, 10000);
+    scheduleUpstreamCryptoReconnect();
   }
 }
 
@@ -1009,6 +1048,19 @@ export function initMarketWebSocketServer(httpServer: HttpServer) {
   setInterval(() => {
     fetchCryptoQuotes().catch(() => {});
   }, 15000);
+
+  // 25s stale stream watchdog: terminate frozen upstream WS so close triggers backoff reconnect
+  if (wsWatchdogTimer) clearInterval(wsWatchdogTimer);
+  wsWatchdogTimer = setInterval(() => {
+    if (
+      binanceWs &&
+      binanceWs.readyState === WebSocket.OPEN &&
+      lastWsHeartbeat > 0 &&
+      Date.now() - lastWsHeartbeat > 25_000
+    ) {
+      binanceWs.terminate();
+    }
+  }, 10_000);
 
   connectUpstreamCryptoStream();
 }

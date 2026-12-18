@@ -43,10 +43,11 @@ import { SbtLogo } from './SbtLogo';
 import { TradingViewDrawingRail } from './TradingViewDrawingRail';
 
 interface ChartTerminalProps {
+  appExpanded?: boolean;
   onSwitchFeatureFromExpand?: () => void;
 }
 
-export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps = {}) {
+export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }: ChartTerminalProps = {}) {
   const {
     activeLayout,
     setActiveLayout,
@@ -72,6 +73,7 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
   const [fullscreen, setFullscreen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [showDrawingRail, setShowDrawingRail] = useState(true);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const [gridSize, setGridSize] = useState<{ width: number; height: number }>(() => ({
@@ -183,7 +185,7 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [fullscreen, zenMode, replayActive, layoutMessage]);
+  }, [fullscreen, appExpanded, zenMode, showDrawingRail, replayActive, layoutMessage]);
 
   const activePane = activeLayout.panes[selectedPaneIdx] || activeLayout.panes[0];
 
@@ -450,7 +452,8 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
       ? 'grid-cols-1'
       : 'grid-cols-1 lg:grid-cols-2';
 
-  const gapPx = fullscreen ? 4 : 8;
+  const isEnlarged = fullscreen || Boolean(appExpanded);
+  const gapPx = isEnlarged ? 2 : 8;
   const isLgGrid = gridSize.width >= 1024;
   const rowsCount =
     activeLayout.grid === '1x1'
@@ -504,34 +507,28 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
         </div>
       )}
 
-      {/* Centered Brand Strip in Chart Fullscreen Mode */}
-      {fullscreen && !zenMode && (
-        <div
-          data-testid="chart-fullscreen-center-brand"
-          className="shrink-0 w-full bg-[#070B12] border-b border-slate-800/80 px-3 py-1 flex items-center justify-center"
-        >
-          <SbtLogo centered />
-        </div>
-      )}
-
-      {/* Top Management Bar (single sleek scrollable line in Fullscreen, responsive bar otherwise) */}
+      {/* Top Management Bar (ultra-slim single bar in enlarged/fullscreen mode so candlesticks get maximum space) */}
       {!(fullscreen && zenMode) && (
         <div
-          className={`shrink-0 flex items-center justify-between gap-2 bg-[#0A0E17] border-slate-800/90 ${
-            fullscreen
-              ? 'px-2 py-1 border-b rounded-none overflow-x-auto no-scrollbar'
+          className={`shrink-0 flex items-center justify-between gap-1.5 bg-[#0A0E17] border-slate-800/90 ${
+            isEnlarged
+              ? 'px-2 py-0.5 border-b rounded-none overflow-x-auto no-scrollbar min-h-[32px]'
               : 'flex-wrap border rounded-lg px-2 sm:px-3 py-1.5'
           }`}
         >
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
             {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
             <label className="text-xs text-slate-400 flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0 hidden sm:inline">Pair</span>
+              {!isEnlarged && <span className="shrink-0 hidden sm:inline">Pair</span>}
               <select
                 aria-label="Select chart instrument"
                 value={activePane.symbol}
                 onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
-                className="w-28 sm:w-auto max-w-[160px] sm:max-w-[230px] truncate bg-[#131B2B] border border-slate-700 text-slate-100 text-xs font-mono font-semibold rounded px-2 py-1 focus:outline-none focus:border-amber-500"
+                className={`${
+                  isEnlarged
+                    ? 'w-24 sm:w-auto max-w-[140px] sm:max-w-[180px] text-[11px] px-1.5 py-0.5'
+                    : 'w-28 sm:w-auto max-w-[160px] sm:max-w-[230px] text-xs px-2 py-1'
+                } truncate bg-[#131B2B] border border-slate-700 text-slate-100 font-mono font-semibold rounded focus:outline-none focus:border-amber-500`}
               >
                 {(
                   [
@@ -558,16 +555,34 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
             <button
               type="button"
               onClick={() => setMobileRailOpen((o) => !o)}
-              className={`md:hidden inline-flex items-center gap-1 px-2 py-1 text-xs rounded border shrink-0 ${
+              className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border shrink-0 ${
                 mobileRailOpen
                   ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300 font-semibold'
                   : 'bg-[#131B2B] border-slate-700 text-slate-200'
               }`}
               title="Toggle Drawing Tools"
             >
-              <PenTool className="w-3.5 h-3.5" />
+              <PenTool className="w-3 h-3" />
               <span>Tools</span>
             </button>
+
+            {/* Desktop Collapsible Drawing Rail Toggle when Enlarged */}
+            {isEnlarged && (
+              <button
+                type="button"
+                aria-label={showDrawingRail ? 'Hide drawing tools rail' : 'Show drawing tools rail'}
+                onClick={() => setShowDrawingRail((v) => !v)}
+                className={`hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border shrink-0 transition-colors ${
+                  showDrawingRail
+                    ? 'bg-[#2962FF]/15 border-[#2962FF]/50 text-blue-300'
+                    : 'bg-[#131B2B] border-slate-700 text-slate-400 hover:text-slate-100'
+                }`}
+                title={showDrawingRail ? 'Sembunyikan Toolbar Gambar agar chart makin lebar' : 'Tampilkan Toolbar Gambar'}
+              >
+                <PenTool className="w-3 h-3" />
+                <span>{showDrawingRail ? 'Tools' : 'Show Tools'}</span>
+              </button>
+            )}
 
             {/* TradingView Replay + Undo/Redo Strip */}
             <div className="flex items-center gap-0.5 bg-[#111722] p-0.5 rounded border border-slate-800 shrink-0">
@@ -586,12 +601,12 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                   setReplaySelectMode(false);
                   setReplayLimit(80);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors ${
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded transition-colors ${
                   replayActive ? 'bg-[#2962FF] text-white font-semibold' : 'text-slate-300 hover:text-white hover:bg-slate-800'
                 }`}
                 title="Bar Replay Mode (Bebas Pilih Tanggal & Tahun)"
               >
-                <Rewind className="w-3.5 h-3.5" />
+                <Rewind className="w-3 h-3" />
                 <span className="hidden sm:inline">Replay</span>
               </button>
               <button
@@ -600,9 +615,9 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                 disabled={undoStack.length === 0}
                 aria-label="Undo drawing"
                 title="Undo (Ctrl+Z)"
-                className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+                className="p-0.5 rounded text-slate-300 hover:text-white disabled:opacity-35"
               >
-                <Undo2 className="w-3.5 h-3.5" />
+                <Undo2 className="w-3 h-3" />
               </button>
               <button
                 type="button"
@@ -610,21 +625,21 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                 disabled={redoStack.length === 0}
                 aria-label="Redo drawing"
                 title="Redo (Ctrl+Y)"
-                className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-35"
+                className="p-0.5 rounded text-slate-300 hover:text-white disabled:opacity-35"
               >
-                <Redo2 className="w-3.5 h-3.5" />
+                <Redo2 className="w-3 h-3" />
               </button>
             </div>
 
             {/* Split-Screen Layout Switcher */}
             <div className="hidden sm:flex items-center gap-0.5 bg-[#131B2B] p-0.5 rounded border border-slate-800 shrink-0">
-              <LayoutGridIcon className="w-3.5 h-3.5 text-slate-400 mx-1" />
+              <LayoutGridIcon className="w-3 h-3 text-slate-400 mx-0.5" />
               {(['1x1', '2x1', '1x2', '2x2'] as LayoutGrid[]).map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => handleGridChange(g)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors ${
+                  className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors ${
                     activeLayout.grid === g
                       ? 'bg-amber-500 text-slate-950 font-semibold'
                       : 'text-slate-400 hover:text-slate-100'
@@ -636,7 +651,16 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          {fullscreen && !zenMode && (
+            <div
+              data-testid="chart-fullscreen-center-brand"
+              className="hidden xl:flex items-center justify-center shrink-0 px-2"
+            >
+              <SbtLogo centered compact />
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
             <select
               aria-label="Load saved chart template"
               value={activeLayout.id}
@@ -644,7 +668,9 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                 const found = layouts.find((l) => l.id === e.target.value);
                 if (found) setActiveLayout(found);
               }}
-              className="hidden sm:block bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2 py-1 max-w-[140px] truncate"
+              className={`hidden sm:block bg-[#131B2B] border border-slate-700 text-slate-200 rounded truncate ${
+                isEnlarged ? 'text-[11px] px-1.5 py-0.5 max-w-[110px]' : 'text-xs px-2 py-1 max-w-[140px]'
+              }`}
             >
               {layouts.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -653,19 +679,23 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
               ))}
             </select>
 
-            <input
-              type="text"
-              placeholder="Template..."
-              value={layoutNameInput}
-              onChange={(e) => setLayoutNameInput(e.target.value)}
-              className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2 py-1 w-24 focus:outline-none focus:border-amber-500 hidden lg:block"
-            />
+            {!isEnlarged && (
+              <input
+                type="text"
+                placeholder="Template..."
+                value={layoutNameInput}
+                onChange={(e) => setLayoutNameInput(e.target.value)}
+                className="bg-[#131B2B] border border-slate-700 text-slate-200 text-xs rounded px-2 py-1 w-24 focus:outline-none focus:border-amber-500 hidden lg:block"
+              />
+            )}
             <button
               type="button"
               onClick={handleSaveLayoutTemplate}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-1 font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0 ${
+                isEnlarged ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+              }`}
             >
-              <Save className="w-3.5 h-3.5" />
+              <Save className="w-3 h-3" />
               <span className="hidden sm:inline">Save</span>
             </button>
 
@@ -675,9 +705,9 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                 aria-label="Pure Clean Fullscreen"
                 onClick={() => setZenMode(true)}
                 title="Mode Bersih Tanpa Toolbar (Tampilan Penuh)"
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-[#131B2B] border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-[#131B2B] border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                <Monitor className="w-3.5 h-3.5" />
+                <Monitor className="w-3 h-3" />
                 <span className="hidden md:inline">Bersih</span>
               </button>
             )}
@@ -686,13 +716,15 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
               type="button"
               aria-label={fullscreen ? 'Exit Enlarged Fullscreen' : 'Enlarge Chart Fullscreen'}
               onClick={toggleFullscreen}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 font-medium rounded border whitespace-nowrap shrink-0 ${
+                isEnlarged ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+              } ${
                 fullscreen
                   ? 'bg-rose-600/90 hover:bg-rose-500 border-rose-500 text-white'
                   : 'bg-[#131B2B] hover:bg-slate-800 border-slate-700 text-amber-400'
               }`}
             >
-              {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              {fullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
               <span>{fullscreen ? 'Keluar' : 'Expand'}</span>
             </button>
           </div>
@@ -865,10 +897,10 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
       {/* Main Workspace: TradingView Nested Left Drawing Rail + Full-Height Multi-Pane Chart Grid */}
       <div
         className={`flex-1 min-h-0 flex items-stretch overflow-hidden ${
-          fullscreen ? 'gap-0' : 'gap-1.5'
+          isEnlarged ? 'gap-0' : 'gap-1.5'
         }`}
       >
-        {!(fullscreen && zenMode) && (
+        {!(fullscreen && zenMode) && (!isEnlarged || showDrawingRail || mobileRailOpen) && (
           <div
             className={
               mobileRailOpen
@@ -899,7 +931,8 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                 saveDrawings(drawings.filter((d) => d.symbol !== activePane.symbol));
                 setSelectedDrawingId(null);
               }}
-              edgeToEdge={fullscreen}
+              edgeToEdge={isEnlarged}
+              compact={isEnlarged}
             />
           </div>
         )}
@@ -908,7 +941,7 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
         <div
           ref={gridContainerRef}
           className={`flex-1 min-w-0 min-h-0 grid ${gridClass} ${
-            fullscreen ? 'gap-0.5 bg-slate-900' : 'gap-2'
+            isEnlarged ? 'gap-0.5 bg-slate-900' : 'gap-2'
           } ${activeLayout.grid === '1x1' ? 'overflow-hidden' : 'overflow-y-auto touch-scroll'}`}
         >
           {activeLayout.panes.map((pane, idx) => (
@@ -916,7 +949,7 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
               key={pane.paneId}
               onClick={() => setSelectedPaneIdx(idx)}
               className={`min-w-0 min-h-0 transition-colors ${
-                fullscreen ? 'rounded-none' : 'rounded-lg'
+                isEnlarged ? 'rounded-none' : 'rounded-lg'
               } ${
                 selectedPaneIdx === idx && activeLayout.panes.length > 1
                   ? 'ring-1 ring-amber-500/60'
@@ -960,7 +993,8 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
                   setSelectedPaneIdx(idx);
                   setObjectTreeOpen(true);
                 }}
-                isExpanded={fullscreen}
+                isExpanded={isEnlarged}
+                minimalChrome={isEnlarged}
                 onToggleExpand={toggleFullscreen}
                 onToolComplete={() => setActiveTool('cursor')}
                 onUpdatePane={(patch) => updatePane(idx, patch)}
@@ -990,6 +1024,7 @@ export function ChartTerminal({ onSwitchFeatureFromExpand }: ChartTerminalProps 
       {/* Bottom Feature Menu Dock inside enlarged ChartTerminal */}
       {fullscreen && !zenMode && (
         <BottomFeatureDock
+          compact={true}
           onSelectFeature={(id) => {
             if (id !== 'chart') {
               setFullscreen(false);

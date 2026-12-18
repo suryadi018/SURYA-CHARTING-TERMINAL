@@ -56,7 +56,7 @@ test('generateMql5BridgeEa uses standalone OrderSend, WebRequest poll/ack, and n
   assert.match(code, /\/api\/mt5\/bridge\/poll/);
   assert.match(code, /\/api\/mt5\/bridge\/ack/);
   assert.match(code, /PostJson\("\/api\/mt5\/bridge\/poll",\s*BuildTelemetryJson\(\)/);
-  assert.match(code, /#property version\s+"1\.04"/);
+  assert.match(code, /#property version\s+"1\.05"/);
   assert.match(code, /NormalizeBrokerVolume/);
   assert.match(code, /GetLiveOrderPrice/);
   assert.match(code, /SymbolInfoTick/);
@@ -436,7 +436,7 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
       orders: { id: string; symbol: string }[];
     };
     assert.equal(batchPollJson.hasOrder, true);
-    assert.equal(batchPollJson.pollIntervalMs, 500);
+    assert.equal(batchPollJson.pollIntervalMs, 250);
     assert.equal(batchPollJson.orders.length, 2);
 
     const closeDirectRes = await fetch(`${baseUrl}/api/mt5/orders`, {
@@ -465,6 +465,107 @@ test('Express /api/mt5/* end-to-end credential hashing, order queue, poll, heart
     assert.equal(cfgLivePosJson.telemetry.floatingProfit, 240.5);
     assert.equal(cfgLivePosJson.telemetry.positions.length, 1);
     assert.equal(cfgLivePosJson.telemetry.positions[0].ticket, 88112233);
+
+    // 8b. requestId idempotency + 6-stage execution latency measurement (Web -> MT5 <= 3s separate from Broker fill)
+    const clickedAt = new Date(Date.now() - 120).toISOString();
+    const idempotentReqId = `req_test_dedup_${Date.now()}`;
+    const firstSubmitRes = await fetch(`${baseUrl}/api/mt5/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: idempotentReqId,
+        clientClickedAt: clickedAt,
+        positionId: 'pos_latency_1',
+        action: 'OPEN',
+        symbol: 'XAUUSD',
+        side: 'LONG',
+        lotSize: 0.1,
+        entryPrice: 2665.0,
+        stopLoss: 2650.0,
+        takeProfit: 2690.0,
+      }),
+    });
+    assert.equal(firstSubmitRes.status, 201);
+    const firstSubmitJson = (await firstSubmitRes.json()) as { order: Mt5OrderCommand };
+    assert.equal(firstSubmitJson.order.requestId, idempotentReqId);
+    assert.ok(firstSubmitJson.order.timestamps?.clientClickedAt);
+    assert.ok(firstSubmitJson.order.timestamps?.backendReceivedAt);
+    assert.ok(firstSubmitJson.order.timestamps?.queuedAt);
+
+    // Duplicate click / retry with identical requestId must return HTTP 200 deduplicated with same order ID
+    const dupSubmitRes = await fetch(`${baseUrl}/api/mt5/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: idempotentReqId,
+        clientClickedAt: clickedAt,
+        positionId: 'pos_latency_1',
+        action: 'OPEN',
+        symbol: 'XAUUSD',
+        side: 'LONG',
+        lotSize: 0.1,
+        entryPrice: 2665.0,
+        stopLoss: 2650.0,
+        takeProfit: 2690.0,
+      }),
+    });
+    assert.equal(dupSubmitRes.status, 200);
+    const dupSubmitJson = (await dupSubmitRes.json()) as {
+      order: Mt5OrderCommand;
+      deduplicated?: boolean;
+    };
+    assert.equal(dupSubmitJson.deduplicated, true);
+    assert.equal(dupSubmitJson.order.id, firstSubmitJson.order.id);
+
+    // Verify no duplicate copy queued in /api/mt5/orders
+    const listBeforePollRes = await fetch(`${baseUrl}/api/mt5/orders`);
+    const listBeforePollJson = (await listBeforePollRes.json()) as { orders: Mt5OrderCommand[] };
+    const matchingReqOrders = listBeforePollJson.orders.filter((o) => o.requestId === idempotentReqId);
+    assert.equal(matchingReqOrders.length, 1);
+
+    // Poll terminal MT5 stamps mt5ReceivedAt and computes Web -> MT5 <= 3000ms latency
+    const latencyPollRes = await fetch(`${baseUrl}/api/mt5/bridge/poll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MT5-Login': '99887766',
+        'X-MT5-Key': 'SuperKey9988',
+      },
+      body: '{}',
+    });
+    assert.equal(latencyPollRes.status, 200);
+    const latencyPollJson = (await latencyPollRes.json()) as {
+      hasOrder: boolean;
+      orders: { id: string; requestId?: string }[];
+    };
+    assert.equal(latencyPollJson.hasOrder, true);
+    assert.ok(latencyPollJson.orders.some((o) => o.id === firstSubmitJson.order.id && o.requestId === idempotentReqId));
+
+    // Ack stamps brokerConfirmedAt and separates brokerFillMs from totalToMt5Ms
+    const latencyAckRes = await fetch(`${baseUrl}/api/mt5/bridge/ack`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MT5-Login': '99887766',
+        'X-MT5-Key': 'SuperKey9988',
+      },
+      body: JSON.stringify({
+        orderId: firstSubmitJson.order.id,
+        executed: true,
+        mt5Ticket: 99442211,
+        executedPrice: 2665.2,
+        brokerMessage: 'MT5 Retcode 10009',
+      }),
+    });
+    assert.equal(latencyAckRes.status, 200);
+    const latencyAckJson = (await latencyAckRes.json()) as { order: Mt5OrderCommand };
+    assert.ok(latencyAckJson.order.timestamps?.mt5ReceivedAt);
+    assert.ok(latencyAckJson.order.timestamps?.brokerConfirmedAt);
+    assert.equal(typeof latencyAckJson.order.latency?.totalToMt5Ms, 'number');
+    assert.ok((latencyAckJson.order.latency?.totalToMt5Ms ?? 9999) <= 3000);
+    assert.equal(latencyAckJson.order.latency?.exceeds3sTarget, false);
+    assert.equal(typeof latencyAckJson.order.latency?.brokerFillMs, 'number');
+    assert.ok((latencyAckJson.order.latency?.brokerFillMs ?? -1) >= 0);
 
     // 9. Disconnect cleans up
     const delRes = await fetch(`${baseUrl}/api/mt5/config`, { method: 'DELETE' });

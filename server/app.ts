@@ -50,6 +50,21 @@ import {
   maskMt5KeyHint,
   resolveBrokerSymbol,
 } from './mt5';
+import {
+  computeOrderLatency,
+  generateOrderRequestId,
+} from '../src/lib/executionMetrics';
+import {
+  calcATR,
+  calcEMA,
+  calcMACD,
+  calcPivotPoints,
+  calcRSI,
+  calcVolumeProfile,
+  detectMarketStructure,
+  detectSupportResistance,
+} from '../src/lib/indicators';
+import { getInstrument } from '../src/lib/instruments';
 import type {
   ChartAppearance,
   Mt5AccountTelemetry,
@@ -482,11 +497,28 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const { threadId, message, history: clientHistory, threadTitle, imageBase64, imageMimeType, useSearch } = req.body || {};
+      const {
+        threadId,
+        message,
+        history: clientHistory,
+        threadTitle,
+        imageBase64,
+        imageMimeType,
+        useSearch,
+        activeSymbol: rawActiveSymbol,
+        activeTimeframe: rawActiveTf,
+      } = req.body || {};
       if (!message || !String(message).trim()) {
         res.status(400).json({ error: 'Message text is required.' });
         return;
       }
+
+      const activeSymbol =
+        typeof rawActiveSymbol === 'string' && rawActiveSymbol.trim()
+          ? rawActiveSymbol.trim().toUpperCase().slice(0, 24)
+          : 'XAUUSD';
+      const validTimeframes: Timeframe[] = ['1m', '3m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1D', '1W', '1M'];
+      const activeTimeframe: Timeframe = validTimeframes.includes(rawActiveTf) ? rawActiveTf : '1h';
 
       let thread = ws.chatThreads.find((t) => t.id === threadId);
       if (!thread) {
@@ -534,7 +566,7 @@ export function createApiApp(): express.Express {
 
       // Warm live quotes/news/calendar lazily on serverless cold-starts
       if (Object.keys(getCachedQuotesMap()).length === 0) {
-        await getQuotesForSymbols(['XAUUSD', 'DXY', 'EURUSD', 'BTCUSD', 'US10Y']).catch(() => {});
+        await getQuotesForSymbols([activeSymbol, 'XAUUSD', 'DXY', 'EURUSD', 'BTCUSD', 'US10Y']).catch(() => {});
       }
       const quotes = getCachedQuotesMap();
       const newsData = getNewsSnapshot();
@@ -546,6 +578,83 @@ export function createApiApp(): express.Express {
         fetchEconomicCalendar(false).catch(() => {});
       }
 
+      // Compute real Technical & Smart Money Context for active symbol/timeframe
+      let technicalContext = 'DATA_TIDAK_TERSEDIA — riwayat OHLCV belum tersedia.';
+      try {
+        const hist = await fetchChartHistory(activeSymbol, activeTimeframe, 200);
+        if (hist.bars.length >= 20) {
+          const bars = hist.bars;
+          const dec = getInstrument(activeSymbol).decimals;
+          const lastBar = bars[bars.length - 1];
+          const ema20 = calcEMA(bars, 20);
+          const ema50 = calcEMA(bars, 50);
+          const ema200 = calcEMA(bars, 200);
+          const rsi14 = calcRSI(bars, 14);
+          const macd = calcMACD(bars, 12, 26, 9);
+          const atr14 = calcATR(bars, 14);
+          const pivots = calcPivotPoints(bars, 24);
+          const sr = detectSupportResistance(bars, 80);
+          const smc = detectMarketStructure(bars, 5);
+          const vp = calcVolumeProfile(bars, 24);
+          const poc = vp.find((b) => b.isPOC);
+
+          const lastEma20 = ema20.at(-1)?.value;
+          const lastEma50 = ema50.at(-1)?.value;
+          const lastEma200 = ema200.at(-1)?.value;
+          const lastRsi = rsi14.at(-1)?.value;
+          const lastMacd = macd.macdLine.at(-1)?.value;
+          const lastMacdSig = macd.signalLine.at(-1)?.value;
+          const lastMacdHist = macd.histogram.at(-1)?.value;
+          const lastAtr = atr14.at(-1)?.value;
+
+          const recentEvents = smc.markers
+            .slice(-4)
+            .map((m) => `${m.text} (${m.position === 'aboveBar' ? 'Bullish High' : 'Bearish Low'})`)
+            .join(', ');
+          const activeZones = smc.zones
+            .slice(-6)
+            .map((z) => `${z.label} [${z.bottom.toFixed(dec)} - ${z.top.toFixed(dec)}]`)
+            .join(', ');
+
+          technicalContext = [
+            `Last Close (${activeTimeframe}, ${hist.source}): ${lastBar.close.toFixed(dec)} (H ${lastBar.high.toFixed(dec)} / L ${lastBar.low.toFixed(dec)})`,
+            `EMA(20): ${lastEma20 !== undefined ? lastEma20.toFixed(dec) : 'N/A'} | EMA(50): ${lastEma50 !== undefined ? lastEma50.toFixed(dec) : 'N/A'} | EMA(200): ${lastEma200 !== undefined ? lastEma200.toFixed(dec) : 'N/A'}`,
+            `RSI(14): ${lastRsi !== undefined ? lastRsi.toFixed(2) : 'N/A'} | ATR(14): ${lastAtr !== undefined ? lastAtr.toFixed(dec) : 'N/A'}`,
+            `MACD(12,26,9): Line ${lastMacd !== undefined ? lastMacd.toFixed(4) : 'N/A'} | Signal ${lastMacdSig !== undefined ? lastMacdSig.toFixed(4) : 'N/A'} | Hist ${lastMacdHist !== undefined ? lastMacdHist.toFixed(4) : 'N/A'}`,
+            pivots
+              ? `Pivots: P ${pivots.P.toFixed(dec)} | R1 ${pivots.R1.toFixed(dec)} | R2 ${pivots.R2.toFixed(dec)} | S1 ${pivots.S1.toFixed(dec)} | S2 ${pivots.S2.toFixed(dec)}`
+              : 'Pivots: N/A',
+            `S/R Levels: ${sr.length > 0 ? sr.map((v) => v.toFixed(dec)).join(', ') : 'N/A'}`,
+            `Volume Profile POC: ${poc ? poc.priceMid.toFixed(dec) : 'N/A'}`,
+            `Recent Structure (BOS/CHoCH): ${recentEvents || 'No recent structural break'}`,
+            `Active SMC Zones (OB/FVG): ${activeZones || 'None detected'}`,
+          ].join('\n');
+        }
+      } catch {
+        // Keep safe fallback DATA_TIDAK_TERSEDIA
+      }
+
+      // Portfolio & MT5 Live Telemetry Context
+      const openWebPositions = ws.positions.filter((p) => p.status === 'OPEN').slice(0, 6);
+      const mt5Live = computeLiveMt5Telemetry(ws);
+      const portfolioLines: string[] = [];
+      if (mt5Live.connected) {
+        portfolioLines.push(
+          `MT5 Live (${ws.mt5Config.mt5Login}): Balance ${mt5Live.currency || '$'}${mt5Live.balance ?? 'N/A'} | Equity ${mt5Live.currency || '$'}${mt5Live.equity ?? 'N/A'} | Floating P/L ${mt5Live.floatingProfit ?? 'N/A'} | Free Margin ${mt5Live.marginFree ?? 'N/A'} | Open MT5 Pos: ${mt5Live.openPositionsCount ?? 0}`
+        );
+      } else {
+        portfolioLines.push('MT5 Live: Tidak terhubung saat ini.');
+      }
+      if (openWebPositions.length > 0) {
+        portfolioLines.push(
+          `Open Web Positions (${openWebPositions.length}): ${openWebPositions
+            .map((p) => `${p.symbol} ${p.side} ${p.lotSize}lot @ ${p.entryPrice} (SL ${p.stopLoss}, TP ${p.takeProfit})`)
+            .join('; ')}`
+        );
+      } else {
+        portfolioLines.push('Open Web Positions: 0');
+      }
+
       const aiRes = await runSuryaAiChat({
         message: String(message),
         history: thread.messages.map((m) => ({ role: m.role, content: m.content })),
@@ -555,6 +664,10 @@ export function createApiApp(): express.Express {
         recentNews: getNewsSnapshot().items,
         upcomingEvents: calData.events,
         useSearch: Boolean(useSearch),
+        activeSymbol,
+        activeTimeframe,
+        technicalContext,
+        portfolioContext: portfolioLines.join('\n'),
       });
 
       const assistantMsg = {
@@ -920,6 +1033,7 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/mt5/orders', async (req, res) => {
+    const backendReceivedAt = new Date().toISOString();
     try {
       markMt5BrowserActive();
       const uid = await resolveRequestUserId(req);
@@ -933,6 +1047,23 @@ export function createApiApp(): express.Express {
       }
 
       const body = req.body || {};
+      const rawRequestId =
+        typeof body.requestId === 'string'
+          ? body.requestId.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96)
+          : '';
+      if (rawRequestId) {
+        const existing = ws.mt5Orders.find((o) => o.requestId === rawRequestId);
+        if (existing) {
+          res.status(200).json({ order: existing, deduplicated: true });
+          return;
+        }
+      }
+      const requestId = rawRequestId || generateOrderRequestId();
+      const clientClickedAt =
+        typeof body.clientClickedAt === 'string' && Number.isFinite(Date.parse(body.clientClickedAt))
+          ? new Date(Date.parse(body.clientClickedAt)).toISOString()
+          : undefined;
+
       const validActions: Mt5OrderAction[] = ['OPEN', 'MODIFY_SLTP', 'CLOSE'];
       const action = validActions.includes(body.action) ? (body.action as Mt5OrderAction) : 'OPEN';
       const positionId = String(body.positionId || `pos_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -956,9 +1087,15 @@ export function createApiApp(): express.Express {
               (o) => o.positionId === positionId && typeof o.mt5Ticket === 'number' && o.mt5Ticket > 0
             )?.mt5Ticket;
 
-      const nowIso = new Date().toISOString();
+      const queuedAt = new Date().toISOString();
+      const initialTimestamps = {
+        ...(clientClickedAt ? { clientClickedAt } : {}),
+        backendReceivedAt,
+        queuedAt,
+      };
       const order: Mt5OrderCommand = {
         id: `mt5o_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        requestId,
         positionId,
         mt5Login: cfg.mt5Login,
         action,
@@ -974,8 +1111,10 @@ export function createApiApp(): express.Express {
           cfg.executionMode === 'METAAPI_CLOUD'
             ? 'Submitting to MetaApi Cloud...'
             : 'Menunggu polling MT5 Bridge EA...',
-        createdAt: nowIso,
-        updatedAt: nowIso,
+        timestamps: initialTimestamps,
+        latency: computeOrderLatency(initialTimestamps),
+        createdAt: queuedAt,
+        updatedAt: queuedAt,
       };
 
       if (cfg.executionMode === 'METAAPI_CLOUD') {
@@ -985,10 +1124,18 @@ export function createApiApp(): express.Express {
           order,
         });
         if (metaRes.attempted) {
+          const doneIso = new Date().toISOString();
           order.status = metaRes.executed ? 'EXECUTED' : 'FAILED';
           if (metaRes.mt5Ticket) order.mt5Ticket = metaRes.mt5Ticket;
           order.brokerMessage = metaRes.brokerMessage.slice(0, 300);
-          order.updatedAt = new Date().toISOString();
+          order.timestamps = {
+            ...order.timestamps,
+            mt5ReceivedAt: queuedAt,
+            brokerConfirmedAt: doneIso,
+            webUpdatedAt: doneIso,
+          };
+          order.latency = computeOrderLatency(order.timestamps);
+          order.updatedAt = doneIso;
         }
       }
 
@@ -1077,7 +1224,6 @@ export function createApiApp(): express.Express {
     const b = (req.body || {}) as Record<string, unknown>;
     const nowIso = new Date().toISOString();
     const { hasMetrics, metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
-    const recommendedPollMs = isMt5BrowserActive() ? 500 : 2500;
 
     // Auto-reconcile any SENT (or duplicate PENDING OPEN) order whose SBT tag already exists in MT5 live positions
     let reconciled = false;
@@ -1095,6 +1241,12 @@ export function createApiApp(): express.Express {
           ord.mt5Ticket = liveMatch.ticket;
           if (liveMatch.openPrice > 0) ord.executedPrice = liveMatch.openPrice;
           ord.brokerMessage = `Tereksekusi #${liveMatch.ticket} (live sync MT5)`;
+          ord.timestamps = {
+            ...(ord.timestamps || {}),
+            mt5ReceivedAt: ord.timestamps?.mt5ReceivedAt || nowIso,
+            brokerConfirmedAt: nowIso,
+          };
+          ord.latency = computeOrderLatency(ord.timestamps);
           ord.updatedAt = nowIso;
           reconciled = true;
         }
@@ -1107,6 +1259,8 @@ export function createApiApp(): express.Express {
       .filter((o) => o.status === 'PENDING')
       .slice(0, 10);
 
+    const recommendedPollMs = pendingOrders.length > 0 ? 250 : isMt5BrowserActive() ? 250 : 2000;
+
     if (pendingOrders.length === 0) {
       await saveStoreAsync({ skipKv: !(reconciled || (hasMetrics && metricsChanged)), forceKv: reconciled });
       res.json({ hasOrder: false, pollIntervalMs: recommendedPollMs });
@@ -1115,6 +1269,11 @@ export function createApiApp(): express.Express {
 
     for (const ord of pendingOrders) {
       ord.status = 'SENT';
+      ord.timestamps = {
+        ...(ord.timestamps || {}),
+        mt5ReceivedAt: ord.timestamps?.mt5ReceivedAt || nowIso,
+      };
+      ord.latency = computeOrderLatency(ord.timestamps);
       ord.updatedAt = nowIso;
       ord.brokerMessage = 'Dikirim ke terminal MT5...';
     }
@@ -1122,6 +1281,7 @@ export function createApiApp(): express.Express {
 
     const formattedOrders = pendingOrders.map((ord) => ({
       id: ord.id,
+      requestId: ord.requestId,
       positionId: ord.positionId,
       action: ord.action,
       symbol: resolveBrokerSymbol(ord.symbol, match.workspace.mt5Config.symbolSuffix),
@@ -1174,6 +1334,12 @@ export function createApiApp(): express.Express {
     } else {
       order.brokerMessage = executed ? 'Tereksekusi di MT5' : 'Eksekusi MT5 gagal';
     }
+    order.timestamps = {
+      ...(order.timestamps || {}),
+      mt5ReceivedAt: order.timestamps?.mt5ReceivedAt || nowIso,
+      brokerConfirmedAt: nowIso,
+    };
+    order.latency = computeOrderLatency(order.timestamps);
     order.updatedAt = nowIso;
     await saveStoreAsync({ forceKv: true });
 

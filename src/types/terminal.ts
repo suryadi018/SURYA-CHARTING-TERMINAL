@@ -505,8 +505,26 @@ export interface Mt5AccountTelemetry {
 export type Mt5OrderAction = 'OPEN' | 'MODIFY_SLTP' | 'CLOSE';
 export type Mt5OrderStatus = 'PENDING' | 'SENT' | 'EXECUTED' | 'FAILED';
 
+export interface Mt5OrderTimestamps {
+  clientClickedAt?: string;
+  backendReceivedAt?: string;
+  queuedAt?: string;
+  mt5ReceivedAt?: string;
+  brokerConfirmedAt?: string;
+  webUpdatedAt?: string;
+}
+
+export interface Mt5OrderLatency {
+  webToBackendMs?: number;
+  backendToMt5Ms?: number;
+  totalToMt5Ms?: number;
+  brokerFillMs?: number;
+  exceeds3sTarget?: boolean;
+}
+
 export interface Mt5OrderCommand {
   id: string;
+  requestId?: string;
   positionId: string;
   mt5Login: string;
   action: Mt5OrderAction;
@@ -520,6 +538,8 @@ export interface Mt5OrderCommand {
   mt5Ticket?: number;
   executedPrice?: number;
   brokerMessage?: string;
+  timestamps?: Mt5OrderTimestamps;
+  latency?: Mt5OrderLatency;
   createdAt: string;
   updatedAt: string;
 }

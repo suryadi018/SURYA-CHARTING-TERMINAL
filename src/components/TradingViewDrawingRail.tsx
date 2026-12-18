@@ -165,6 +165,7 @@ interface TradingViewDrawingRailProps {
   onToggleShowFavoritesBar: () => void;
   onClearDrawings: () => void;
   edgeToEdge?: boolean;
+  compact?: boolean;
 }
 
 export function TradingViewDrawingRail({
@@ -185,6 +186,7 @@ export function TradingViewDrawingRail({
   onToggleShowFavoritesBar,
   onClearDrawings,
   edgeToEdge = false,
+  compact = false,
 }: TradingViewDrawingRailProps) {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [lastSelectedPerGroup, setLastSelectedPerGroup] = useState<Record<string, DrawingToolType>>({
@@ -229,11 +231,16 @@ export function TradingViewDrawingRail({
     }
   };
 
+  const railBtnClass = compact ? 'w-7 h-6' : 'w-8 h-7 sm:w-9 sm:h-8';
+  const utilityBtnClass = compact ? 'w-7 h-6' : 'w-9 h-8';
+
   return (
     <aside
       ref={railRef}
       aria-label="TradingView drawing tools"
-      className={`relative z-50 flex flex-col items-center gap-0.5 bg-[#0A0D14] py-1.5 px-1 shrink-0 select-none ${
+      className={`relative z-50 flex flex-col items-center bg-[#0A0D14] shrink-0 select-none ${
+        compact ? 'gap-0 py-1 px-0.5' : 'gap-0.5 py-1.5 px-1'
+      } ${
         edgeToEdge
           ? 'h-full border-r border-slate-800/80 rounded-none justify-start'
           : 'border border-slate-800/90 rounded-lg'
@@ -253,7 +260,7 @@ export function TradingViewDrawingRail({
                 aria-label={currentItem.label}
                 title={`${currentItem.label} (click arrow for more ${grp.label})`}
                 onClick={() => handleGroupClick(grp)}
-                className={`w-8 h-7 sm:w-9 sm:h-8 rounded flex items-center justify-center transition-colors ${
+                className={`${railBtnClass} rounded flex items-center justify-center transition-colors ${
                   isActive
                     ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -339,7 +346,9 @@ export function TradingViewDrawingRail({
                 </div>
               )}
             </div>
-            {(idx === 0 || idx === 4 || idx === 6) && <div className="w-6 h-px bg-slate-800 my-1" />}
+            {(idx === 0 || idx === 4 || idx === 6) && (
+              <div className={`w-5 h-px bg-slate-800 ${compact ? 'my-0.5' : 'my-1'}`} />
+            )}
           </React.Fragment>
         );
       })}
@@ -353,7 +362,7 @@ export function TradingViewDrawingRail({
           setOpenGroup(null);
           onSelectTool('measure');
         }}
-        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           activeTool === 'measure'
             ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -367,12 +376,12 @@ export function TradingViewDrawingRail({
         title="Zoom In"
         aria-label="Zoom in chart from toolbar"
         onClick={onZoomIn}
-        className="w-9 h-8 rounded flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors"
+        className={`${utilityBtnClass} rounded flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors`}
       >
         <ZoomIn className="w-4 h-4" />
       </button>
 
-      <div className="w-6 h-px bg-slate-800 my-1" />
+      <div className={`w-5 h-px bg-slate-800 ${compact ? 'my-0.5' : 'my-1'}`} />
 
       {/* Weak / Strong Magnet Mode (Hold Ctrl for temporary toggle) */}
       <button
@@ -386,7 +395,7 @@ export function TradingViewDrawingRail({
         }
         aria-label={`Magnet mode: ${magnetMode}`}
         onClick={onCycleMagnet}
-        className={`relative w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`relative ${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           magnetMode === 'strong'
             ? 'bg-[#2962FF] text-white'
             : magnetMode === 'weak'
@@ -408,7 +417,7 @@ export function TradingViewDrawingRail({
         title={stayInDrawingMode ? 'Stay in Drawing Mode ON' : 'Stay in Drawing Mode'}
         aria-label="Toggle Stay in Drawing Mode"
         onClick={onToggleStayInDrawingMode}
-        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           stayInDrawingMode
             ? 'bg-[#2962FF]/25 text-[#2962FF] border border-[#2962FF]/50'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -423,7 +432,7 @@ export function TradingViewDrawingRail({
         title={drawingsLocked ? 'Unlock All Drawings' : 'Lock All Drawings'}
         aria-label="Toggle Lock All Drawings"
         onClick={onToggleLockDrawings}
-        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           drawingsLocked
             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -438,7 +447,7 @@ export function TradingViewDrawingRail({
         title={drawingsHidden ? 'Show Drawings' : 'Hide All Drawings'}
         aria-label="Toggle Hide Drawings"
         onClick={onToggleHideDrawings}
-        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           drawingsHidden
             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -453,7 +462,7 @@ export function TradingViewDrawingRail({
         title={showFavoritesBar ? 'Hide Favorite Drawing Tools Toolbar' : 'Show Favorite Drawing Tools Toolbar'}
         aria-label="Toggle Favorite Drawing Tools Toolbar"
         onClick={onToggleShowFavoritesBar}
-        className={`w-9 h-8 rounded flex items-center justify-center transition-colors ${
+        className={`${utilityBtnClass} rounded flex items-center justify-center transition-colors ${
           showFavoritesBar
             ? 'bg-amber-500/15 text-amber-400 border border-amber-500/40'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -462,7 +471,7 @@ export function TradingViewDrawingRail({
         <Star className={`w-4 h-4 ${showFavoritesBar ? 'fill-amber-400' : ''}`} />
       </button>
 
-      <div className="w-6 h-px bg-slate-800 my-1" />
+      <div className={`w-5 h-px bg-slate-800 ${compact ? 'my-0.5' : 'my-1'}`} />
 
       {/* Remove Drawings */}
       <button
@@ -470,7 +479,7 @@ export function TradingViewDrawingRail({
         title="Remove All Drawings for Active Symbol"
         aria-label="Clear drawings on active chart"
         onClick={onClearDrawings}
-        className="w-9 h-8 rounded flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors"
+        className={`${utilityBtnClass} rounded flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors`}
       >
         <Trash2 className="w-4 h-4" />
       </button>
