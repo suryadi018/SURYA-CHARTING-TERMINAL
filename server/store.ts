@@ -83,7 +83,7 @@ export function getTierLimits(tier: SubscriptionTier) {
         maxAiPerDay: 15,
         allowMultiLayout: false,
         allowAdvancedMacro: false,
-        historicalBars: 180,
+        historicalBars: 1500,
       };
     case 'PRO':
       return {
@@ -93,7 +93,7 @@ export function getTierLimits(tier: SubscriptionTier) {
         maxAiPerDay: 150,
         allowMultiLayout: true,
         allowAdvancedMacro: true,
-        historicalBars: 500,
+        historicalBars: 5000,
       };
     case 'INSTITUTIONAL':
       return {
@@ -103,7 +103,7 @@ export function getTierLimits(tier: SubscriptionTier) {
         maxAiPerDay: 1000,
         allowMultiLayout: true,
         allowAdvancedMacro: true,
-        historicalBars: 1000,
+        historicalBars: 10000,
       };
   }
 }

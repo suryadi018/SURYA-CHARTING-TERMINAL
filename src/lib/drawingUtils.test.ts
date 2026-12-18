@@ -320,6 +320,28 @@ test('computeCrossTimeframeViewportRange keeps live edge and historical centered
   );
   const center = (histRange.from + histRange.to) / 2;
   assert.ok(Math.abs(center - 160) < 2, `expected center near 160, got ${center}`);
+
+  // Case 3: Deep zoom out spanning 1,500 bars stays zoomed out without truncating back to 240
+  const deepBars: OHLCVBar[] = Array.from({ length: 2000 }, (_, i) => ({
+    time: start + i * 3600,
+    open: 3800,
+    high: 3810,
+    low: 3790,
+    close: 3805,
+    volume: 100,
+  }));
+  const deepRange = computeCrossTimeframeViewportRange(
+    deepBars,
+    3600,
+    {
+      symbol: 'XAUUSD',
+      fromTime: deepBars[300].time,
+      toTime: deepBars[1800].time,
+      atLiveEdge: false,
+    },
+    'XAUUSD'
+  );
+  assert.ok(deepRange.to - deepRange.from >= 1400, `expected wide span >=1400, got ${deepRange.to - deepRange.from}`);
 });
 
 test('findNearestBar and getCircleRadiusPx work accurately for magnet and circle geometry', () => {

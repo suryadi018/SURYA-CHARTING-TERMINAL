@@ -235,6 +235,7 @@ export function ChartPane({
   const [bars, setBars] = useState<OHLCVBar[]>([]);
   const [dataVersion, setDataVersion] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hudIndicatorsExpanded, setHudIndicatorsExpanded] = useState(false);
   const [feedMeta, setFeedMeta] = useState<{ source: string; feedStatus: FeedStatus; lastUpdated: string }>({
@@ -326,6 +327,12 @@ export function ChartPane({
   } | null>(null);
   const barsRef = useRef<OHLCVBar[]>([]);
   barsRef.current = bars;
+  const hasMoreHistoryRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+  const oldestAttemptedBeforeRef = useRef<number | null>(null);
+  const pendingViewportRestoreRef = useRef<{ from?: number; to?: number; fitAll?: boolean } | null>(null);
+  const skipNextEdgeLoadRef = useRef(false);
+  const activeSessionKeyRef = useRef('');
   const lastTimeframeViewRef = useRef<TimeframeViewportSnapshot | null>(null);
   const currentTimeframeRef = useRef<Timeframe>(pane.timeframe);
   currentTimeframeRef.current = pane.timeframe;
@@ -393,17 +400,26 @@ export function ChartPane({
   // 1. Fetch historical OHLCV data on symbol/timeframe/replayEndTime change
   useEffect(() => {
     let cancelled = false;
+    const sessionKey = `${pane.symbol}_${pane.timeframe}_${replayEndTime || 0}`;
+    activeSessionKeyRef.current = sessionKey;
+    hasMoreHistoryRef.current = false;
+    loadingOlderRef.current = false;
+    oldestAttemptedBeforeRef.current = null;
+    pendingViewportRestoreRef.current = null;
+    skipNextEdgeLoadRef.current = false;
+    setLoadingOlderHistory(false);
     setLoading(true);
     setError(null);
     const endParam = replayEndTime && replayEndTime > 0 ? `&endTime=${Math.floor(replayEndTime)}` : '';
     apiFetch(
-      `/api/market/history?symbol=${encodeURIComponent(pane.symbol)}&timeframe=${encodeURIComponent(pane.timeframe)}${endParam}`
+      `/api/market/history?symbol=${encodeURIComponent(pane.symbol)}&timeframe=${encodeURIComponent(pane.timeframe)}&limit=2500${endParam}`
     )
       .then(async (res) => {
         const data = await safeParseJson(res);
         if (!res.ok) throw new Error(data.error || 'Failed to load historical data');
         if (cancelled) return;
         const incoming: OHLCVBar[] = data.bars || [];
+        hasMoreHistoryRef.current = Boolean(data.hasMoreHistory);
         setBars(incoming);
         barsRef.current = incoming;
         setDataVersion((v) => v + 1);
@@ -433,6 +449,61 @@ export function ChartPane({
       cancelled = true;
     };
   }, [pane.symbol, pane.timeframe, replayEndTime, apiFetch]);
+
+  const loadOlderHistory = async (fitAllAfterLoad = false) => {
+    if (replayEndTime && replayEndTime > 0) return;
+    if (!hasMoreHistoryRef.current || loadingOlderRef.current) return;
+    const current = barsRef.current;
+    if (current.length === 0) return;
+    const earliestTime = current[0].time;
+    if (oldestAttemptedBeforeRef.current !== null && oldestAttemptedBeforeRef.current <= earliestTime) {
+      return;
+    }
+    const requestSessionKey = activeSessionKeyRef.current;
+    oldestAttemptedBeforeRef.current = earliestTime;
+    loadingOlderRef.current = true;
+    setLoadingOlderHistory(true);
+    try {
+      const res = await apiFetch(
+        `/api/market/history?symbol=${encodeURIComponent(pane.symbol)}&timeframe=${encodeURIComponent(pane.timeframe)}&limit=2500&before=${earliestTime}`
+      );
+      const data = await safeParseJson(res);
+      if (activeSessionKeyRef.current !== requestSessionKey) return;
+      if (!res.ok) return;
+      const older: OHLCVBar[] = Array.isArray(data.bars) ? data.bars : [];
+      hasMoreHistoryRef.current = Boolean(data.hasMoreHistory) && older.length > 0;
+      if (older.length === 0) return;
+
+      const latestCurrent = barsRef.current;
+      const existingTimes = new Set(latestCurrent.map((b) => b.time));
+      const newOlder = older.filter((b) => !existingTimes.has(b.time) && b.time < latestCurrent[0].time);
+      if (newOlder.length === 0) return;
+
+      const merged = [...newOlder, ...latestCurrent].sort((a, b) => a.time - b.time);
+      const prependedCount = newOlder.length;
+      const curVr = chartRef.current?.timeScale().getVisibleLogicalRange();
+      if (fitAllAfterLoad) {
+        pendingViewportRestoreRef.current = { fitAll: true };
+        skipNextEdgeLoadRef.current = true;
+      } else if (curVr) {
+        pendingViewportRestoreRef.current = {
+          from: Number(curVr.from) + prependedCount,
+          to: Number(curVr.to) + prependedCount,
+        };
+      }
+      barsRef.current = merged;
+      setBars(merged);
+      setDataVersion((v) => v + 1);
+    } catch {
+      // Non-fatal pagination error; allow retry on next pan left
+      oldestAttemptedBeforeRef.current = null;
+    } finally {
+      if (activeSessionKeyRef.current === requestSessionKey) {
+        loadingOlderRef.current = false;
+        setLoadingOlderHistory(false);
+      }
+    }
+  };
 
   // 1b. Fetch optional Compare Symbol overlay history + sync external Object Tree selection
   useEffect(() => {
@@ -539,7 +610,7 @@ export function ChartPane({
       },
       rightPriceScale: {
         borderColor: '#1E293B',
-        scaleMargins: minimalChrome ? { top: 0.05, bottom: 0.05 } : { top: 0.12, bottom: 0.14 },
+        scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
         textColor: chartAppearance.textColor,
       },
       timeScale: {
@@ -547,6 +618,8 @@ export function ChartPane({
         timeVisible: true,
         secondsVisible: ['1s', '5s', '15s', '30s'].includes(pane.timeframe),
         rightOffset: minimalChrome ? 6 : 8,
+        minBarSpacing: 0.08,
+        fixLeftEdge: true,
       },
     });
     chartRef.current = chart;
@@ -852,19 +925,50 @@ export function ChartPane({
       }
     };
 
-    // Preserve visible TradingView date/price window when switching timeframes
-    const initialRange = computeCrossTimeframeViewportRange(
-      initialChartBars,
-      timeframeToSeconds(pane.timeframe),
-      lastTimeframeViewRef.current,
-      pane.symbol
-    );
-    chart.timeScale().setVisibleLogicalRange({
-      from: initialRange.from as Logical,
-      to: initialRange.to as Logical,
-    });
+    const pendingRestore = pendingViewportRestoreRef.current;
+    if (pendingRestore) {
+      pendingViewportRestoreRef.current = null;
+      if (pendingRestore.fitAll) {
+        chart.timeScale().fitContent();
+      } else if (
+        typeof pendingRestore.from === 'number' &&
+        typeof pendingRestore.to === 'number'
+      ) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: pendingRestore.from as Logical,
+          to: pendingRestore.to as Logical,
+        });
+      }
+    } else {
+      // Preserve visible TradingView date/price window when switching timeframes
+      const initialRange = computeCrossTimeframeViewportRange(
+        initialChartBars,
+        timeframeToSeconds(pane.timeframe),
+        lastTimeframeViewRef.current,
+        pane.symbol
+      );
+      chart.timeScale().setVisibleLogicalRange({
+        from: initialRange.from as Logical,
+        to: initialRange.to as Logical,
+      });
+    }
 
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => syncOverlays(true));
+    chart.timeScale().subscribeVisibleLogicalRangeChange((vr) => {
+      syncOverlays(true);
+      if (skipNextEdgeLoadRef.current) {
+        skipNextEdgeLoadRef.current = false;
+        return;
+      }
+      if (
+        vr &&
+        Number(vr.from) <= 120 &&
+        hasMoreHistoryRef.current &&
+        !loadingOlderRef.current &&
+        !replayEndTime
+      ) {
+        void loadOlderHistory(false);
+      }
+    });
     if (typeof chart.timeScale().subscribeSizeChange === 'function') {
       chart.timeScale().subscribeSizeChange(() => syncOverlays(false));
     }
@@ -913,7 +1017,7 @@ export function ChartPane({
 
   useEffect(() => {
     chartRef.current?.priceScale('right').applyOptions({
-      scaleMargins: minimalChrome ? { top: 0.05, bottom: 0.05 } : { top: 0.12, bottom: 0.14 },
+      scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
     });
   }, [minimalChrome]);
 
@@ -1106,10 +1210,20 @@ export function ChartPane({
     if (!chart) return;
     const range = chart.timeScale().getVisibleLogicalRange();
     if (!range) return;
+    const curLen = activeBarsRef.current.length;
     const span = range.to - range.from;
     const newSpan = Math.max(12, span * factor);
     const right = range.to;
-    chart.timeScale().setVisibleLogicalRange({ from: right - newSpan, to: right });
+    const candidateFrom = right - newSpan;
+    if (factor > 1 && candidateFrom <= 120 && hasMoreHistoryRef.current && !loadingOlderRef.current) {
+      void loadOlderHistory(false);
+    }
+    if (factor > 1 && curLen > 0 && newSpan >= curLen + 6 && !hasMoreHistoryRef.current) {
+      chart.timeScale().fitContent();
+    } else {
+      const clampedFrom = Math.max(-0.5, candidateFrom);
+      chart.timeScale().setVisibleLogicalRange({ from: clampedFrom, to: right });
+    }
     setRenderTick((t) => t + 1);
   };
 
@@ -1304,7 +1418,13 @@ export function ChartPane({
         horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
       },
       rightPriceScale: { borderColor: '#1E293B', textColor: chartAppearance.textColor },
-      timeScale: { borderColor: '#1E293B', timeVisible: true, rightOffset: minimalChrome ? 6 : 8 },
+      timeScale: {
+        borderColor: '#1E293B',
+        timeVisible: true,
+        rightOffset: minimalChrome ? 6 : 8,
+        minBarSpacing: 0.08,
+        fixLeftEdge: true,
+      },
     });
     oscChartRef.current = chart;
 
@@ -2228,7 +2348,11 @@ export function ChartPane({
     const all = activeBarsRef.current;
     if (!chart || all.length === 0) return;
     if (daysBack === 'ALL') {
+      skipNextEdgeLoadRef.current = true;
       chart.timeScale().fitContent();
+      if (hasMoreHistoryRef.current && !loadingOlderRef.current) {
+        void loadOlderHistory(true);
+      }
       setRenderTick((t) => t + 1);
       return;
     }
@@ -2658,6 +2782,11 @@ export function ChartPane({
         {loading && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 text-xs font-mono text-slate-300">
             Loading {pane.symbol} {pane.timeframe} market data...
+          </div>
+        )}
+        {loadingOlderHistory && !loading && (
+          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 rounded bg-slate-900/90 border border-slate-700/80 px-2.5 py-0.5 text-[10px] font-mono text-cyan-300 shadow">
+            Memuat candle masa lalu...
           </div>
         )}
         {error && !loading && (

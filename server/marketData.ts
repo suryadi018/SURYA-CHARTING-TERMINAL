@@ -539,7 +539,7 @@ function mapTimeframeToYahoo(tf: Timeframe): { interval: string; range: string }
     case '15s':
     case '30s':
     case '1m':
-      return { interval: '1m', range: '5d' };
+      return { interval: '1m', range: '7d' };
     case '3m':
     case '5m':
       return { interval: '5m', range: '60d' };
@@ -551,11 +551,11 @@ function mapTimeframeToYahoo(tf: Timeframe): { interval: string; range: string }
     case '1h':
     case '2h':
     case '4h':
-      return { interval: '1h', range: '6mo' };
+      return { interval: '1h', range: '730d' };
     case '1D':
-      return { interval: '1d', range: '5y' };
+      return { interval: '1d', range: 'max' };
     case '1W':
-      return { interval: '1wk', range: '10y' };
+      return { interval: '1wk', range: 'max' };
     case '1M':
       return { interval: '1mo', range: 'max' };
   }
@@ -602,8 +602,9 @@ function aggregateBars(bars: OHLCVBar[], tf: Timeframe): OHLCVBar[] {
 export async function fetchChartHistory(
   symbol: string,
   timeframe: Timeframe,
-  limit = 1000,
-  endTimeSec?: number
+  limit = 2500,
+  endTimeSec?: number,
+  beforeSec?: number
 ): Promise<{
   bars: OHLCVBar[];
   source: string;
@@ -611,34 +612,77 @@ export async function fetchChartHistory(
   lastUpdated: string;
   cutoffIndex?: number;
   effectiveTimeframe?: Timeframe;
+  hasMoreHistory?: boolean;
   error?: string;
 }> {
   const hasReplayTarget = typeof endTimeSec === 'number' && Number.isFinite(endTimeSec) && endTimeSec > 0;
+  const hasBeforeCursor =
+    !hasReplayTarget && typeof beforeSec === 'number' && Number.isFinite(beforeSec) && beforeSec > 0;
   const cacheKey = hasReplayTarget
     ? `${symbol}_${timeframe}_replay_${Math.floor(endTimeSec / 60)}`
     : `${symbol}_${timeframe}`;
 
   const cached = historyCache[cacheKey];
   const cacheMaxAge = hasReplayTarget ? 300000 : 12000;
-  if (cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+
+  if (hasBeforeCursor && cached && cached.bars.length > 0) {
+    const olderInCache = cached.bars.filter((b) => b.time < beforeSec);
+    if (olderInCache.length > 0) {
+      const slicedOlder = olderInCache.slice(-limit);
+      return {
+        bars: slicedOlder,
+        source: cached.source,
+        feedStatus: cached.feedStatus,
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: olderInCache.length > slicedOlder.length || Boolean(getInstrument(symbol).binanceSymbol),
+      };
+    }
+    if (!getInstrument(symbol).binanceSymbol) {
+      return {
+        bars: [],
+        source: cached.source,
+        feedStatus: cached.feedStatus,
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: false,
+      };
+    }
+  }
+
+  if (!hasBeforeCursor && cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+    const sliced = hasReplayTarget ? cached.bars : cached.bars.slice(-limit);
     return {
-      bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+      bars: sliced,
       source: cached.source,
       feedStatus: cached.feedStatus,
       lastUpdated: new Date(cached.fetchedAt).toISOString(),
       cutoffIndex: cached.cutoffIndex,
       effectiveTimeframe: cached.effectiveTimeframe,
+      hasMoreHistory: hasReplayTarget
+        ? false
+        : cached.bars.length > sliced.length ||
+          (Boolean(getInstrument(symbol).binanceSymbol) && sliced.length >= 1000),
     };
   }
 
   const inst = getInstrument(symbol);
 
-  // 1. Binance Vision Klines for Crypto (supports historical replay back to 2017!)
+  // 1. Binance Vision Klines for Crypto (supports deep multi-page historical loading back to 2017!)
   if (inst.binanceSymbol) {
     try {
       const { interval } = mapTimeframeToBinance(timeframe);
+      const mapKline = (k: any[]): OHLCVBar => ({
+        time: Math.floor(Number(k[0]) / 1000),
+        open: Number(k[1]),
+        high: Number(k[2]),
+        low: Number(k[3]),
+        close: Number(k[4]),
+        volume: Number(k[5]),
+      });
+
       if (hasReplayTarget) {
-        const half = Math.min(240, Math.max(120, Math.floor(limit / 2)));
+        const half = Math.min(360, Math.max(120, Math.floor(limit / 2)));
         const targetMs = Math.floor(endTimeSec * 1000);
         const [pastRaw, futureRaw] = await Promise.all([
           fetchJsonWithTimeout(
@@ -650,15 +694,6 @@ export async function fetchChartHistory(
             8000
           ).catch(() => []),
         ]);
-
-        const mapKline = (k: any[]): OHLCVBar => ({
-          time: Math.floor(Number(k[0]) / 1000),
-          open: Number(k[1]),
-          high: Number(k[2]),
-          low: Number(k[3]),
-          close: Number(k[4]),
-          volume: Number(k[5]),
-        });
 
         let pastBars = Array.isArray(pastRaw) ? pastRaw.map(mapKline) : [];
         let futureBars = Array.isArray(futureRaw) ? futureRaw.map(mapKline) : [];
@@ -690,25 +725,71 @@ export async function fetchChartHistory(
             lastUpdated: new Date().toISOString(),
             cutoffIndex,
             effectiveTimeframe: timeframe,
+            hasMoreHistory: false,
           };
         }
       } else {
-        const raw = await fetchJsonWithTimeout(
-          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 1000)}`,
-          8000
-        );
-        if (Array.isArray(raw) && raw.length > 0) {
-          const bars: OHLCVBar[] = raw.map((k: any[]) => ({
-            time: Math.floor(Number(k[0]) / 1000),
-            open: Number(k[1]),
-            high: Number(k[2]),
-            low: Number(k[3]),
-            close: Number(k[4]),
-            volume: Number(k[5]),
-          }));
-          const feedStatus: FeedStatus = Date.now() - lastWsHeartbeat < 15000 ? 'LIVE_WS' : 'LIVE_POLL';
-          setBoundedHistoryCache(cacheKey, { bars, source: 'Binance Spot', feedStatus, fetchedAt: Date.now() });
-          return { bars, source: 'Binance Spot', feedStatus, lastUpdated: new Date().toISOString() };
+        const targetBars = Math.max(200, Math.min(limit, 5000));
+        const maxPages = Math.min(5, Math.ceil(targetBars / 1000));
+        const collectedMap = new Map<number, OHLCVBar>();
+        let cursorEndMs: number | undefined = hasBeforeCursor
+          ? Math.floor(beforeSec * 1000) - 1
+          : undefined;
+        let lastPageWasFull = false;
+
+        for (let page = 0; page < maxPages; page++) {
+          const remaining = targetBars - collectedMap.size;
+          if (remaining <= 0) break;
+          const batchSize = Math.min(1000, remaining);
+          const endParam = cursorEndMs !== undefined ? `&endTime=${cursorEndMs}` : '';
+          const raw = await fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${batchSize}${endParam}`,
+            8000
+          );
+          if (!Array.isArray(raw) || raw.length === 0) {
+            lastPageWasFull = false;
+            break;
+          }
+          const pageBars = raw.map(mapKline).filter((b) => !hasBeforeCursor || b.time < beforeSec);
+          for (const b of pageBars) collectedMap.set(b.time, b);
+          lastPageWasFull = raw.length >= batchSize;
+          const earliestMs = Number(raw[0]?.[0]);
+          if (!Number.isFinite(earliestMs) || !lastPageWasFull) break;
+          cursorEndMs = earliestMs - 1;
+        }
+
+        const bars = Array.from(collectedMap.values()).sort((a, b) => a.time - b.time);
+        const feedStatus: FeedStatus = Date.now() - lastWsHeartbeat < 15000 ? 'LIVE_WS' : 'LIVE_POLL';
+        if (bars.length > 0) {
+          if (hasBeforeCursor && cached) {
+            const combinedMap = new Map<number, OHLCVBar>();
+            for (const b of [...bars, ...cached.bars]) combinedMap.set(b.time, b);
+            const combined = Array.from(combinedMap.values()).sort((a, b) => a.time - b.time);
+            setBoundedHistoryCache(cacheKey, {
+              bars: combined,
+              source: 'Binance Spot',
+              feedStatus,
+              fetchedAt: cached.fetchedAt,
+            });
+          } else if (!hasBeforeCursor) {
+            setBoundedHistoryCache(cacheKey, { bars, source: 'Binance Spot', feedStatus, fetchedAt: Date.now() });
+          }
+          return {
+            bars,
+            source: 'Binance Spot',
+            feedStatus,
+            lastUpdated: new Date().toISOString(),
+            hasMoreHistory: lastPageWasFull,
+          };
+        }
+        if (hasBeforeCursor) {
+          return {
+            bars: [],
+            source: 'Binance Spot',
+            feedStatus,
+            lastUpdated: new Date().toISOString(),
+            hasMoreHistory: false,
+          };
         }
       }
     } catch {
@@ -727,8 +808,8 @@ export async function fetchChartHistory(
     if (hasReplayTarget) {
       const tfSec = timeframeToSeconds(effectiveTf);
       const nowSec = Math.floor(Date.now() / 1000);
-      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 210));
-      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 210));
+      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 240));
+      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 240));
       yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&period1=${period1}&period2=${Math.max(period1 + tfSec * 10, period2)}`;
     } else {
       yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&range=${range}`;
@@ -795,20 +876,20 @@ export async function fetchChartHistory(
       }
     }
 
-    let sliced = hasReplayTarget ? deduped : deduped.slice(-limit);
+    let fullAligned = deduped;
     let sourceLabel = hasReplayTarget ? 'Yahoo Historical Replay' : 'Yahoo Finance';
     let feedStatus: FeedStatus = 'LIVE_POLL';
 
     // Only align onto live Swissquote spot for TODAY'S live chart — NEVER corrupt past historical years!
     const isRecentLive = !hasReplayTarget || Date.now() / 1000 - endTimeSec < 86400 * 2;
-    if (inst.swissquoteSymbol && isRecentLive && sliced.length > 0) {
+    if (inst.swissquoteSymbol && isRecentLive && fullAligned.length > 0) {
       if (!quoteCache[symbol] || quoteCache[symbol].source !== 'Swissquote Spot' || Date.now() - Date.parse(quoteCache[symbol].lastUpdated || '') > 3000) {
         await fetchSwissquoteQuotes();
       }
       const spot = quoteCache[symbol];
       if (spot?.source === 'Swissquote Spot' && spot.price > 0) {
         const metaFutures = Number(result?.meta?.regularMarketPrice);
-        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : sliced[sliced.length - 1].close;
+        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : fullAligned[fullAligned.length - 1].close;
         const measuredBasis = spot.price - refFutures;
         const cachedBasis = futuresBasisCache[symbol];
         if (
@@ -819,8 +900,8 @@ export async function fetchChartHistory(
           futuresBasisCache[symbol] = { basis: measuredBasis, updatedAt: Date.now() };
         }
         const stableBasis = futuresBasisCache[symbol].basis;
-        sliced = sliced.map((b, idx) => {
-          const isLast = idx === sliced.length - 1 && !hasReplayTarget;
+        fullAligned = fullAligned.map((b, idx) => {
+          const isLast = idx === fullAligned.length - 1 && !hasReplayTarget;
           const o = b.open + stableBasis;
           const c = isLast ? spot.price : b.close + stableBasis;
           const h = Math.max(b.high + stableBasis, o, c);
@@ -839,19 +920,35 @@ export async function fetchChartHistory(
     }
 
     let cutoffIndex: number | undefined;
-    if (hasReplayTarget && sliced.length > 0) {
-      const idx = sliced.findIndex((b) => b.time >= endTimeSec);
-      cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
+    if (hasReplayTarget && fullAligned.length > 0) {
+      const idx = fullAligned.findIndex((b) => b.time >= endTimeSec);
+      cutoffIndex = idx === -1 ? fullAligned.length : Math.max(15, idx + 1);
     }
 
+    // Cache full fetched Yahoo history so `before` pagination slices instantly from memory!
     setBoundedHistoryCache(cacheKey, {
-      bars: sliced,
+      bars: fullAligned,
       source: sourceLabel,
       feedStatus,
       fetchedAt: Date.now(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf,
     });
+
+    if (hasBeforeCursor) {
+      const older = fullAligned.filter((b) => b.time < beforeSec);
+      const slicedOlder = older.slice(-limit);
+      return {
+        bars: slicedOlder,
+        source: sourceLabel,
+        feedStatus,
+        lastUpdated: new Date().toISOString(),
+        effectiveTimeframe: effectiveTf,
+        hasMoreHistory: older.length > slicedOlder.length,
+      };
+    }
+
+    const sliced = hasReplayTarget ? fullAligned : fullAligned.slice(-limit);
     return {
       bars: sliced,
       source: sourceLabel,
@@ -859,16 +956,23 @@ export async function fetchChartHistory(
       lastUpdated: new Date().toISOString(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf,
+      hasMoreHistory: hasReplayTarget ? false : fullAligned.length > sliced.length,
     };
   } catch (err) {
     if (cached) {
+      const sliced = hasBeforeCursor
+        ? cached.bars.filter((b) => b.time < beforeSec).slice(-limit)
+        : hasReplayTarget
+        ? cached.bars
+        : cached.bars.slice(-limit);
       return {
-        bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+        bars: sliced,
         source: cached.source,
         feedStatus: 'CACHED',
         lastUpdated: new Date(cached.fetchedAt).toISOString(),
         cutoffIndex: cached.cutoffIndex,
         effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: !hasReplayTarget && cached.bars.length > sliced.length,
         error: err instanceof Error ? err.message : 'Upstream history fetch failed',
       };
     }
@@ -877,6 +981,7 @@ export async function fetchChartHistory(
       source: 'Unavailable',
       feedStatus: 'DISCONNECTED',
       lastUpdated: new Date().toISOString(),
+      hasMoreHistory: false,
       error: err instanceof Error ? err.message : 'Failed to fetch market history',
     };
   }

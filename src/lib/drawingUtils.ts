@@ -319,7 +319,8 @@ export function computeCrossTimeframeViewportRange(
   const fromLog = unixTimeToLogical(prevView.fromTime, bars, tfSeconds);
   const toLog = unixTimeToLogical(prevView.toTime, bars, tfSeconds);
   const rawSpan = Math.round(toLog - fromLog);
-  const spanBars = Math.min(Math.max(len, 60), Math.max(70, Math.min(240, rawSpan > 12 ? rawSpan : defaultSpan)));
+  const maxSpanAllowed = Math.max(240, len);
+  const spanBars = Math.min(Math.max(len, 60), Math.max(70, Math.min(maxSpanAllowed, rawSpan > 12 ? rawSpan : defaultSpan)));
 
   if (prevView.atLiveEdge) {
     return {

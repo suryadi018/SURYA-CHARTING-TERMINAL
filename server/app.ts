@@ -349,11 +349,17 @@ export function createApiApp(): express.Express {
       const uid = await resolveRequestUserId(req);
       const user = getUserById(uid);
       const limits = getTierLimits(user?.tier || 'PRO');
-      const requestedLimit = Math.min(Number(req.query.limit || 1000), Math.max(1000, limits.historicalBars));
+      const rawLimit = Number(req.query.limit || 2500);
+      const requestedLimit = Math.min(
+        Math.max(100, Number.isFinite(rawLimit) ? rawLimit : 2500),
+        Math.max(2500, limits.historicalBars)
+      );
       const endTimeRaw = Number(req.query.endTime);
       const endTimeSec = Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? endTimeRaw : undefined;
+      const beforeRaw = Number(req.query.before);
+      const beforeSec = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined;
 
-      const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec);
+      const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec, beforeSec);
       res.json({ symbol, timeframe: result.effectiveTimeframe || timeframe, ...result });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'History error' });

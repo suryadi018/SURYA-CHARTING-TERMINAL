@@ -2434,7 +2434,7 @@ function mapTimeframeToYahoo(tf) {
     case "15s":
     case "30s":
     case "1m":
-      return { interval: "1m", range: "5d" };
+      return { interval: "1m", range: "7d" };
     case "3m":
     case "5m":
       return { interval: "5m", range: "60d" };
@@ -2446,11 +2446,11 @@ function mapTimeframeToYahoo(tf) {
     case "1h":
     case "2h":
     case "4h":
-      return { interval: "1h", range: "6mo" };
+      return { interval: "1h", range: "730d" };
     case "1D":
-      return { interval: "1d", range: "5y" };
+      return { interval: "1d", range: "max" };
     case "1W":
-      return { interval: "1wk", range: "10y" };
+      return { interval: "1wk", range: "max" };
     case "1M":
       return { interval: "1mo", range: "max" };
   }
@@ -2491,27 +2491,62 @@ function aggregateBars(bars, tf) {
   }
   return out;
 }
-async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
+async function fetchChartHistory(symbol, timeframe, limit = 2500, endTimeSec, beforeSec) {
   const hasReplayTarget = typeof endTimeSec === "number" && Number.isFinite(endTimeSec) && endTimeSec > 0;
+  const hasBeforeCursor = !hasReplayTarget && typeof beforeSec === "number" && Number.isFinite(beforeSec) && beforeSec > 0;
   const cacheKey = hasReplayTarget ? `${symbol}_${timeframe}_replay_${Math.floor(endTimeSec / 60)}` : `${symbol}_${timeframe}`;
   const cached = historyCache[cacheKey];
   const cacheMaxAge = hasReplayTarget ? 3e5 : 12e3;
-  if (cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+  if (hasBeforeCursor && cached && cached.bars.length > 0) {
+    const olderInCache = cached.bars.filter((b) => b.time < beforeSec);
+    if (olderInCache.length > 0) {
+      const slicedOlder = olderInCache.slice(-limit);
+      return {
+        bars: slicedOlder,
+        source: cached.source,
+        feedStatus: cached.feedStatus,
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: olderInCache.length > slicedOlder.length || Boolean(getInstrument(symbol).binanceSymbol)
+      };
+    }
+    if (!getInstrument(symbol).binanceSymbol) {
+      return {
+        bars: [],
+        source: cached.source,
+        feedStatus: cached.feedStatus,
+        lastUpdated: new Date(cached.fetchedAt).toISOString(),
+        effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: false
+      };
+    }
+  }
+  if (!hasBeforeCursor && cached && Date.now() - cached.fetchedAt < cacheMaxAge) {
+    const sliced = hasReplayTarget ? cached.bars : cached.bars.slice(-limit);
     return {
-      bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+      bars: sliced,
       source: cached.source,
       feedStatus: cached.feedStatus,
       lastUpdated: new Date(cached.fetchedAt).toISOString(),
       cutoffIndex: cached.cutoffIndex,
-      effectiveTimeframe: cached.effectiveTimeframe
+      effectiveTimeframe: cached.effectiveTimeframe,
+      hasMoreHistory: hasReplayTarget ? false : cached.bars.length > sliced.length || Boolean(getInstrument(symbol).binanceSymbol) && sliced.length >= 1e3
     };
   }
   const inst = getInstrument(symbol);
   if (inst.binanceSymbol) {
     try {
       const { interval } = mapTimeframeToBinance(timeframe);
+      const mapKline = (k) => ({
+        time: Math.floor(Number(k[0]) / 1e3),
+        open: Number(k[1]),
+        high: Number(k[2]),
+        low: Number(k[3]),
+        close: Number(k[4]),
+        volume: Number(k[5])
+      });
       if (hasReplayTarget) {
-        const half = Math.min(240, Math.max(120, Math.floor(limit / 2)));
+        const half = Math.min(360, Math.max(120, Math.floor(limit / 2)));
         const targetMs = Math.floor(endTimeSec * 1e3);
         const [pastRaw, futureRaw] = await Promise.all([
           fetchJsonWithTimeout(
@@ -2523,14 +2558,6 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
             8e3
           ).catch(() => [])
         ]);
-        const mapKline = (k) => ({
-          time: Math.floor(Number(k[0]) / 1e3),
-          open: Number(k[1]),
-          high: Number(k[2]),
-          low: Number(k[3]),
-          close: Number(k[4]),
-          volume: Number(k[5])
-        });
         let pastBars = Array.isArray(pastRaw) ? pastRaw.map(mapKline) : [];
         let futureBars = Array.isArray(futureRaw) ? futureRaw.map(mapKline) : [];
         if (pastBars.length === 0 && futureBars.length > 0) {
@@ -2556,26 +2583,68 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
             feedStatus: "LIVE_POLL",
             lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
             cutoffIndex,
-            effectiveTimeframe: timeframe
+            effectiveTimeframe: timeframe,
+            hasMoreHistory: false
           };
         }
       } else {
-        const raw = await fetchJsonWithTimeout(
-          `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${Math.min(limit, 1e3)}`,
-          8e3
-        );
-        if (Array.isArray(raw) && raw.length > 0) {
-          const bars = raw.map((k) => ({
-            time: Math.floor(Number(k[0]) / 1e3),
-            open: Number(k[1]),
-            high: Number(k[2]),
-            low: Number(k[3]),
-            close: Number(k[4]),
-            volume: Number(k[5])
-          }));
-          const feedStatus = Date.now() - lastWsHeartbeat < 15e3 ? "LIVE_WS" : "LIVE_POLL";
-          setBoundedHistoryCache(cacheKey, { bars, source: "Binance Spot", feedStatus, fetchedAt: Date.now() });
-          return { bars, source: "Binance Spot", feedStatus, lastUpdated: (/* @__PURE__ */ new Date()).toISOString() };
+        const targetBars = Math.max(200, Math.min(limit, 5e3));
+        const maxPages = Math.min(5, Math.ceil(targetBars / 1e3));
+        const collectedMap = /* @__PURE__ */ new Map();
+        let cursorEndMs = hasBeforeCursor ? Math.floor(beforeSec * 1e3) - 1 : void 0;
+        let lastPageWasFull = false;
+        for (let page = 0; page < maxPages; page++) {
+          const remaining = targetBars - collectedMap.size;
+          if (remaining <= 0) break;
+          const batchSize = Math.min(1e3, remaining);
+          const endParam = cursorEndMs !== void 0 ? `&endTime=${cursorEndMs}` : "";
+          const raw = await fetchJsonWithTimeout(
+            `https://data-api.binance.vision/api/v3/klines?symbol=${inst.binanceSymbol}&interval=${interval}&limit=${batchSize}${endParam}`,
+            8e3
+          );
+          if (!Array.isArray(raw) || raw.length === 0) {
+            lastPageWasFull = false;
+            break;
+          }
+          const pageBars = raw.map(mapKline).filter((b) => !hasBeforeCursor || b.time < beforeSec);
+          for (const b of pageBars) collectedMap.set(b.time, b);
+          lastPageWasFull = raw.length >= batchSize;
+          const earliestMs = Number(raw[0]?.[0]);
+          if (!Number.isFinite(earliestMs) || !lastPageWasFull) break;
+          cursorEndMs = earliestMs - 1;
+        }
+        const bars = Array.from(collectedMap.values()).sort((a, b) => a.time - b.time);
+        const feedStatus = Date.now() - lastWsHeartbeat < 15e3 ? "LIVE_WS" : "LIVE_POLL";
+        if (bars.length > 0) {
+          if (hasBeforeCursor && cached) {
+            const combinedMap = /* @__PURE__ */ new Map();
+            for (const b of [...bars, ...cached.bars]) combinedMap.set(b.time, b);
+            const combined = Array.from(combinedMap.values()).sort((a, b) => a.time - b.time);
+            setBoundedHistoryCache(cacheKey, {
+              bars: combined,
+              source: "Binance Spot",
+              feedStatus,
+              fetchedAt: cached.fetchedAt
+            });
+          } else if (!hasBeforeCursor) {
+            setBoundedHistoryCache(cacheKey, { bars, source: "Binance Spot", feedStatus, fetchedAt: Date.now() });
+          }
+          return {
+            bars,
+            source: "Binance Spot",
+            feedStatus,
+            lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+            hasMoreHistory: lastPageWasFull
+          };
+        }
+        if (hasBeforeCursor) {
+          return {
+            bars: [],
+            source: "Binance Spot",
+            feedStatus,
+            lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+            hasMoreHistory: false
+          };
         }
       }
     } catch {
@@ -2588,8 +2657,8 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
     if (hasReplayTarget) {
       const tfSec = timeframeToSeconds(effectiveTf);
       const nowSec = Math.floor(Date.now() / 1e3);
-      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 210));
-      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 210));
+      const period1 = Math.max(946684800, Math.floor(endTimeSec - tfSec * 240));
+      const period2 = Math.min(nowSec, Math.floor(endTimeSec + tfSec * 240));
       yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&period1=${period1}&period2=${Math.max(period1 + tfSec * 10, period2)}`;
     } else {
       yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=${interval}&range=${range}`;
@@ -2646,26 +2715,26 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
         lastT = b.time;
       }
     }
-    let sliced = hasReplayTarget ? deduped : deduped.slice(-limit);
+    let fullAligned = deduped;
     let sourceLabel = hasReplayTarget ? "Yahoo Historical Replay" : "Yahoo Finance";
     let feedStatus = "LIVE_POLL";
     const isRecentLive = !hasReplayTarget || Date.now() / 1e3 - endTimeSec < 86400 * 2;
-    if (inst.swissquoteSymbol && isRecentLive && sliced.length > 0) {
+    if (inst.swissquoteSymbol && isRecentLive && fullAligned.length > 0) {
       if (!quoteCache[symbol] || quoteCache[symbol].source !== "Swissquote Spot" || Date.now() - Date.parse(quoteCache[symbol].lastUpdated || "") > 3e3) {
         await fetchSwissquoteQuotes();
       }
       const spot = quoteCache[symbol];
       if (spot?.source === "Swissquote Spot" && spot.price > 0) {
         const metaFutures = Number(result?.meta?.regularMarketPrice);
-        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : sliced[sliced.length - 1].close;
+        const refFutures = Number.isFinite(metaFutures) && metaFutures > 0 ? metaFutures : fullAligned[fullAligned.length - 1].close;
         const measuredBasis = spot.price - refFutures;
         const cachedBasis = futuresBasisCache[symbol];
         if (!cachedBasis || Date.now() - cachedBasis.updatedAt > 18e5 || Math.abs(measuredBasis - cachedBasis.basis) > Math.max(spot.price * 5e-3, 5)) {
           futuresBasisCache[symbol] = { basis: measuredBasis, updatedAt: Date.now() };
         }
         const stableBasis = futuresBasisCache[symbol].basis;
-        sliced = sliced.map((b, idx) => {
-          const isLast = idx === sliced.length - 1 && !hasReplayTarget;
+        fullAligned = fullAligned.map((b, idx) => {
+          const isLast = idx === fullAligned.length - 1 && !hasReplayTarget;
           const o = b.open + stableBasis;
           const c = isLast ? spot.price : b.close + stableBasis;
           const h = Math.max(b.high + stableBasis, o, c);
@@ -2683,35 +2752,51 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
       }
     }
     let cutoffIndex;
-    if (hasReplayTarget && sliced.length > 0) {
-      const idx = sliced.findIndex((b) => b.time >= endTimeSec);
-      cutoffIndex = idx === -1 ? sliced.length : Math.max(15, idx + 1);
+    if (hasReplayTarget && fullAligned.length > 0) {
+      const idx = fullAligned.findIndex((b) => b.time >= endTimeSec);
+      cutoffIndex = idx === -1 ? fullAligned.length : Math.max(15, idx + 1);
     }
     setBoundedHistoryCache(cacheKey, {
-      bars: sliced,
+      bars: fullAligned,
       source: sourceLabel,
       feedStatus,
       fetchedAt: Date.now(),
       cutoffIndex,
       effectiveTimeframe: effectiveTf
     });
+    if (hasBeforeCursor) {
+      const older = fullAligned.filter((b) => b.time < beforeSec);
+      const slicedOlder = older.slice(-limit);
+      return {
+        bars: slicedOlder,
+        source: sourceLabel,
+        feedStatus,
+        lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+        effectiveTimeframe: effectiveTf,
+        hasMoreHistory: older.length > slicedOlder.length
+      };
+    }
+    const sliced = hasReplayTarget ? fullAligned : fullAligned.slice(-limit);
     return {
       bars: sliced,
       source: sourceLabel,
       feedStatus,
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
       cutoffIndex,
-      effectiveTimeframe: effectiveTf
+      effectiveTimeframe: effectiveTf,
+      hasMoreHistory: hasReplayTarget ? false : fullAligned.length > sliced.length
     };
   } catch (err) {
     if (cached) {
+      const sliced = hasBeforeCursor ? cached.bars.filter((b) => b.time < beforeSec).slice(-limit) : hasReplayTarget ? cached.bars : cached.bars.slice(-limit);
       return {
-        bars: hasReplayTarget ? cached.bars : cached.bars.slice(-limit),
+        bars: sliced,
         source: cached.source,
         feedStatus: "CACHED",
         lastUpdated: new Date(cached.fetchedAt).toISOString(),
         cutoffIndex: cached.cutoffIndex,
         effectiveTimeframe: cached.effectiveTimeframe,
+        hasMoreHistory: !hasReplayTarget && cached.bars.length > sliced.length,
         error: err instanceof Error ? err.message : "Upstream history fetch failed"
       };
     }
@@ -2720,6 +2805,7 @@ async function fetchChartHistory(symbol, timeframe, limit = 1e3, endTimeSec) {
       source: "Unavailable",
       feedStatus: "DISCONNECTED",
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+      hasMoreHistory: false,
       error: err instanceof Error ? err.message : "Failed to fetch market history"
     };
   }
@@ -2743,7 +2829,7 @@ function getTierLimits(tier) {
         maxAiPerDay: 15,
         allowMultiLayout: false,
         allowAdvancedMacro: false,
-        historicalBars: 180
+        historicalBars: 1500
       };
     case "PRO":
       return {
@@ -2753,7 +2839,7 @@ function getTierLimits(tier) {
         maxAiPerDay: 150,
         allowMultiLayout: true,
         allowAdvancedMacro: true,
-        historicalBars: 500
+        historicalBars: 5e3
       };
     case "INSTITUTIONAL":
       return {
@@ -2763,7 +2849,7 @@ function getTierLimits(tier) {
         maxAiPerDay: 1e3,
         allowMultiLayout: true,
         allowAdvancedMacro: true,
-        historicalBars: 1e3
+        historicalBars: 1e4
       };
   }
 }
@@ -4622,10 +4708,16 @@ function createApiApp() {
       const uid = await resolveRequestUserId(req);
       const user = getUserById(uid);
       const limits = getTierLimits(user?.tier || "PRO");
-      const requestedLimit = Math.min(Number(req.query.limit || 1e3), Math.max(1e3, limits.historicalBars));
+      const rawLimit = Number(req.query.limit || 2500);
+      const requestedLimit = Math.min(
+        Math.max(100, Number.isFinite(rawLimit) ? rawLimit : 2500),
+        Math.max(2500, limits.historicalBars)
+      );
       const endTimeRaw = Number(req.query.endTime);
       const endTimeSec = Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? endTimeRaw : void 0;
-      const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec);
+      const beforeRaw = Number(req.query.before);
+      const beforeSec = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : void 0;
+      const result = await fetchChartHistory(symbol, timeframe, requestedLimit, endTimeSec, beforeSec);
       res.json({ symbol, timeframe: result.effectiveTimeframe || timeframe, ...result });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "History error" });
