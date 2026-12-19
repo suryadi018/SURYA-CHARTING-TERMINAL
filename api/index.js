@@ -3475,24 +3475,34 @@ function findWorkspaceByMt5Credentials(mt5Login, mt5Key) {
     ([, a], [, b]) => String(b.mt5Config?.updatedAt || "").localeCompare(String(a.mt5Config?.updatedAt || ""))
   );
   const now = Date.now();
+  const matches = [];
   for (const [uid, ws] of entries) {
     const cfg = ws.mt5Config;
     if (!cfg || !cfg.enabled || !cfg.secretHash || !cfg.secretSalt) continue;
     if (cfg.mt5Login !== cleanLogin) continue;
     const digest = buildMt5CredCacheDigest(uid, cleanLogin, cfg.secretHash, cfg.secretSalt, cleanKey);
     const cachedUntil = verifiedMt5CredentialCache.get(digest);
-    if (cachedUntil && cachedUntil > now) {
-      return { uid, workspace: ws };
-    }
-    if (verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt)) {
-      if (verifiedMt5CredentialCache.size > 200) {
-        verifiedMt5CredentialCache.clear();
+    const verified = Boolean(cachedUntil && cachedUntil > now) || verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt);
+    if (verified) {
+      if (!cachedUntil || cachedUntil <= now) {
+        if (verifiedMt5CredentialCache.size > 200) {
+          verifiedMt5CredentialCache.clear();
+        }
+        verifiedMt5CredentialCache.set(digest, now + 10 * 6e4);
       }
-      verifiedMt5CredentialCache.set(digest, now + 10 * 6e4);
-      return { uid, workspace: ws };
+      const hasPending = Array.isArray(ws.mt5Orders) && ws.mt5Orders.some((o) => o.status === "PENDING");
+      matches.push({ uid, workspace: ws, hasPending, updatedAt: String(cfg.updatedAt || "") });
     }
   }
-  return null;
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    if (a.hasPending !== b.hasPending) return a.hasPending ? -1 : 1;
+    const aIsGuest = a.uid === "guest";
+    const bIsGuest = b.uid === "guest";
+    if (aIsGuest !== bIsGuest) return aIsGuest ? 1 : -1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+  return { uid: matches[0].uid, workspace: matches[0].workspace };
 }
 
 // server/mt5.ts
@@ -3816,7 +3826,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 3000, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 5000, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();
@@ -5286,7 +5296,7 @@ function createApiApp() {
     }
   });
   app.use("/api/mt5", async (req, _res, next) => {
-    const forceSync = req.method === "PUT" || req.method === "DELETE" || req.path === "/orders" || req.path === "/restore" || req.path === "/bridge/ack";
+    const forceSync = req.method === "PUT" || req.method === "DELETE" || req.path === "/orders" || req.path === "/restore" || req.path === "/bridge/ack" || req.query.refresh === "1";
     await syncStoreFromCloudKv({
       force: forceSync,
       minIntervalMs: req.path === "/bridge/poll" ? 150 : void 0
@@ -5612,10 +5622,11 @@ function createApiApp() {
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const { hasMetrics, metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
     let reconciled = false;
+    const nowMs = Date.parse(nowIso);
     const livePositions = match.workspace.mt5Telemetry.positions || [];
-    if (livePositions.length > 0) {
-      for (const ord of match.workspace.mt5Orders) {
-        if (ord.action !== "OPEN" || ord.status !== "SENT" && ord.status !== "PENDING") continue;
+    for (const ord of match.workspace.mt5Orders) {
+      if (ord.status !== "SENT" && ord.status !== "PENDING") continue;
+      if (ord.action === "OPEN" && livePositions.length > 0) {
         const fullTag = `SBT:${ord.positionId}`;
         const truncTag = fullTag.slice(0, 31);
         const liveMatch = livePositions.find(
@@ -5632,6 +5643,16 @@ function createApiApp() {
             brokerConfirmedAt: nowIso
           };
           ord.latency = computeOrderLatency(ord.timestamps);
+          ord.updatedAt = nowIso;
+          reconciled = true;
+          continue;
+        }
+      }
+      if (ord.status === "SENT") {
+        const sentAtMs = Date.parse(ord.timestamps?.mt5ReceivedAt || ord.updatedAt || "");
+        if (Number.isFinite(sentAtMs) && nowMs - sentAtMs > 15e3) {
+          ord.status = "FAILED";
+          ord.brokerMessage = "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).";
           ord.updatedAt = nowIso;
           reconciled = true;
         }

@@ -802,6 +802,8 @@ export function findWorkspaceByMt5Credentials(
   );
 
   const now = Date.now();
+  const matches: Array<{ uid: string; workspace: UserWorkspace; hasPending: boolean; updatedAt: string }> = [];
+
   for (const [uid, ws] of entries) {
     const cfg = ws.mt5Config;
     if (!cfg || !cfg.enabled || !cfg.secretHash || !cfg.secretSalt) continue;
@@ -809,17 +811,29 @@ export function findWorkspaceByMt5Credentials(
 
     const digest = buildMt5CredCacheDigest(uid, cleanLogin, cfg.secretHash, cfg.secretSalt, cleanKey);
     const cachedUntil = verifiedMt5CredentialCache.get(digest);
-    if (cachedUntil && cachedUntil > now) {
-      return { uid, workspace: ws };
-    }
+    const verified =
+      Boolean(cachedUntil && cachedUntil > now) ||
+      verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt);
 
-    if (verifyPassword(cleanKey, cfg.secretHash, cfg.secretSalt)) {
-      if (verifiedMt5CredentialCache.size > 200) {
-        verifiedMt5CredentialCache.clear();
+    if (verified) {
+      if (!cachedUntil || cachedUntil <= now) {
+        if (verifiedMt5CredentialCache.size > 200) {
+          verifiedMt5CredentialCache.clear();
+        }
+        verifiedMt5CredentialCache.set(digest, now + 10 * 60_000);
       }
-      verifiedMt5CredentialCache.set(digest, now + 10 * 60_000);
-      return { uid, workspace: ws };
+      const hasPending = Array.isArray(ws.mt5Orders) && ws.mt5Orders.some((o) => o.status === 'PENDING');
+      matches.push({ uid, workspace: ws, hasPending, updatedAt: String(cfg.updatedAt || '') });
     }
   }
-  return null;
+
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    if (a.hasPending !== b.hasPending) return a.hasPending ? -1 : 1;
+    const aIsGuest = a.uid === 'guest';
+    const bIsGuest = b.uid === 'guest';
+    if (aIsGuest !== bIsGuest) return aIsGuest ? 1 : -1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+  return { uid: matches[0].uid, workspace: matches[0].workspace };
 }

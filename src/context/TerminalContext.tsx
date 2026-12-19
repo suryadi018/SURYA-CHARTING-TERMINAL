@@ -157,7 +157,15 @@ interface TerminalContextValue {
   mt5Config: Mt5BridgeConfig;
   mt5Telemetry: Mt5AccountTelemetry;
   mt5Orders: Mt5OrderCommand[];
-  refreshMt5Status: () => Promise<void>;
+  refreshMt5Status: (options?: { force?: boolean }) => Promise<{
+    ok: boolean;
+    connected: boolean;
+    pendingCount: number;
+    hasKey: boolean;
+    enabled: boolean;
+    error?: string;
+    refreshedAt: string;
+  }>;
   saveMt5Config: (payload: {
     enabled: boolean;
     mt5Login: string;
@@ -599,24 +607,24 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           keyHint: cloudKeyHint,
         };
       }
-      setMt5Config((prev) => {
-        const nextHasKey = Boolean(cloudKeyHash && cloudKeySalt) || prev.hasKey;
-        const next: Mt5BridgeConfig = {
-          ...prev,
-          enabled: Boolean(ws.mt5Bridge?.enabled),
-          mt5Login: ws.mt5Bridge?.mt5Login || prev.mt5Login,
-          hasKey: nextHasKey,
-          keyHint: cloudKeyHint || prev.keyHint,
-          symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prev.symbolSuffix,
-          magicNumber: ws.mt5Bridge?.magicNumber ?? prev.magicNumber,
-          slippagePoints: ws.mt5Bridge?.slippagePoints ?? prev.slippagePoints,
-          executionMode: ws.mt5Bridge?.executionMode || prev.executionMode,
-          metaApiAccountId: ws.mt5Bridge?.metaApiAccountId ?? prev.metaApiAccountId,
-        };
-        if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
-        mt5ConfigRef.current = next;
-        return next;
-      });
+      const prevCfg = mt5ConfigRef.current;
+      const nextHasKey = Boolean(cloudKeyHash && cloudKeySalt) || prevCfg.hasKey;
+      const nextCfg: Mt5BridgeConfig = {
+        ...prevCfg,
+        enabled: Boolean(ws.mt5Bridge?.enabled),
+        mt5Login: ws.mt5Bridge?.mt5Login || prevCfg.mt5Login,
+        hasKey: nextHasKey,
+        keyHint: cloudKeyHint || prevCfg.keyHint,
+        symbolSuffix: ws.mt5Bridge?.symbolSuffix ?? prevCfg.symbolSuffix,
+        magicNumber: ws.mt5Bridge?.magicNumber ?? prevCfg.magicNumber,
+        slippagePoints: ws.mt5Bridge?.slippagePoints ?? prevCfg.slippagePoints,
+        executionMode: ws.mt5Bridge?.executionMode || prevCfg.executionMode,
+        metaApiAccountId: ws.mt5Bridge?.metaApiAccountId ?? prevCfg.metaApiAccountId,
+      };
+      if (JSON.stringify(prevCfg) !== JSON.stringify(nextCfg)) {
+        mt5ConfigRef.current = nextCfg;
+        setMt5Config(nextCfg);
+      }
     }
   }, []);
 
@@ -729,17 +737,16 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
               }
 
               if (d?.config) {
-                setMt5Config((prev) => {
-                  const merged: Mt5BridgeConfig = d.config.hasKey
-                    ? d.config
-                    : {
-                        ...prev,
-                        mt5Login: d.config.mt5Login || prev.mt5Login,
-                        enabled: d.config.mt5Login ? d.config.enabled : prev.enabled,
-                      };
-                  mt5ConfigRef.current = merged;
-                  return merged;
-                });
+                const prevCfg = mt5ConfigRef.current;
+                const merged: Mt5BridgeConfig = d.config.hasKey
+                  ? d.config
+                  : {
+                      ...prevCfg,
+                      mt5Login: d.config.mt5Login || prevCfg.mt5Login,
+                      enabled: d.config.mt5Login ? d.config.enabled : prevCfg.enabled,
+                    };
+                mt5ConfigRef.current = merged;
+                setMt5Config(merged);
               }
               if (d?.telemetry) {
                 setMt5Telemetry((prev) => mergeMt5TelemetrySafe(prev, d.telemetry));
@@ -1271,12 +1278,45 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   const notifiedMt5OrderStatesRef = useRef<Set<string>>(new Set());
 
-  const refreshMt5Status = useCallback(async () => {
-    if (mt5RefreshInFlightRef.current) return;
+  const mt5ConnectedRef = useRef(false);
+  useEffect(() => {
+    mt5ConnectedRef.current = Boolean(mt5Telemetry.connected);
+  }, [mt5Telemetry.connected]);
+
+  const refreshMt5Status = useCallback(async (options?: { force?: boolean }) => {
+    const force = Boolean(options?.force);
+    const refreshedAt = new Date().toISOString();
+    if (mt5RefreshInFlightRef.current) {
+      if (!force) {
+        return {
+          ok: true,
+          connected: mt5ConnectedRef.current,
+          pendingCount: mt5OrdersRef.current.filter((o) => o.status === 'PENDING' || o.status === 'SENT').length,
+          hasKey: Boolean(mt5ConfigRef.current.hasKey),
+          enabled: Boolean(mt5ConfigRef.current.enabled),
+          refreshedAt,
+        };
+      }
+      // Wait briefly for the current background poll to complete so a manual Refresh click ALWAYS executes
+      for (let i = 0; i < 16 && mt5RefreshInFlightRef.current; i++) {
+        await new Promise((r) => setTimeout(r, 125));
+      }
+    }
     mt5RefreshInFlightRef.current = true;
     try {
-      const res = await apiFetch('/api/mt5/config');
-      if (!res.ok) return;
+      const res = await apiFetch(force ? '/api/mt5/config?refresh=1' : '/api/mt5/config');
+      if (!res.ok) {
+        const errData = await safeParseJson(res).catch(() => ({} as { error?: string }));
+        return {
+          ok: false,
+          connected: false,
+          pendingCount: mt5OrdersRef.current.filter((o) => o.status === 'PENDING' || o.status === 'SENT').length,
+          hasKey: Boolean(mt5ConfigRef.current.hasKey),
+          enabled: Boolean(mt5ConfigRef.current.enabled),
+          error: errData?.error || `HTTP ${res.status}`,
+          refreshedAt: new Date().toISOString(),
+        };
+      }
       let data = await safeParseJson(res);
       if (
         data?.config &&
@@ -1290,23 +1330,25 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           data = restored;
         }
       }
+      let latestCfg = mt5ConfigRef.current;
       if (data?.config) {
-        setMt5Config((prev) => {
-          const merged: Mt5BridgeConfig = data.config.hasKey
-            ? data.config
-            : {
-                ...prev,
-                mt5Login: data.config.mt5Login || prev.mt5Login,
-                enabled: data.config.mt5Login ? data.config.enabled : prev.enabled,
-              };
-          if (JSON.stringify(prev) === JSON.stringify(merged)) return prev;
+        const merged: Mt5BridgeConfig = data.config.hasKey
+          ? data.config
+          : {
+              ...latestCfg,
+              mt5Login: data.config.mt5Login || latestCfg.mt5Login,
+              enabled: data.config.mt5Login ? data.config.enabled : latestCfg.enabled,
+            };
+        latestCfg = merged;
+        if (JSON.stringify(mt5ConfigRef.current) !== JSON.stringify(merged)) {
           mt5ConfigRef.current = merged;
-          return merged;
-        });
+          setMt5Config(merged);
+        }
       }
       if (data?.telemetry) {
         setMt5Telemetry((prev) => mergeMt5TelemetrySafe(prev, data.telemetry));
       }
+      let pendingCount = mt5OrdersRef.current.filter((o) => o.status === 'PENDING' || o.status === 'SENT').length;
       if (Array.isArray(data?.orders)) {
         const prevMap = new Map(mt5OrdersRef.current.map((o) => [o.id, o]));
         const nowWebIso = new Date().toISOString();
@@ -1323,6 +1365,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             },
           };
         });
+        pendingCount = incoming.filter((o) => o.status === 'PENDING' || o.status === 'SENT').length;
         const uid = firebaseUidRef.current;
         for (const o of incoming) {
           const old = prevMap.get(o.id);
@@ -1369,8 +1412,31 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
         );
       }
-    } catch {
-      // ignore transient MT5 poll errors
+      const isConnected = Boolean(data?.telemetry?.connected);
+      mt5ConnectedRef.current = isConnected;
+      if (force && isConnected) {
+        setErrorBanner((prev) =>
+          prev && /belum diterima EA MT5|MT5.*terputus|gagal menyegarkan/i.test(prev) ? null : prev
+        );
+      }
+      return {
+        ok: true,
+        connected: isConnected,
+        pendingCount,
+        hasKey: Boolean(latestCfg.hasKey),
+        enabled: Boolean(latestCfg.enabled),
+        refreshedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        connected: false,
+        pendingCount: mt5OrdersRef.current.filter((o) => o.status === 'PENDING' || o.status === 'SENT').length,
+        hasKey: Boolean(mt5ConfigRef.current.hasKey),
+        enabled: Boolean(mt5ConfigRef.current.enabled),
+        error: err instanceof Error ? err.message : 'Koneksi server gagal',
+        refreshedAt: new Date().toISOString(),
+      };
     } finally {
       mt5RefreshInFlightRef.current = false;
     }
@@ -1575,10 +1641,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
               const latest = mt5OrdersRef.current.find((x) => x.id === order.id);
               if (latest && latest.status === 'PENDING') {
                 setErrorBanner(
-                  `Order ${order.symbol} belum diterima EA MT5 setelah 3,5 detik. Pastikan MT5 & EA SBT_MT5_AutoBridge v1.05 aktif (Algo Trading ON) dengan URL WebRequest yang sama.`
+                  `Order ${order.symbol} belum diterima EA MT5 setelah 3,5 detik. Pastikan MT5 & EA SBT_MT5_AutoBridge v1.06 aktif (Algo Trading ON) dengan URL WebRequest yang sama.`
                 );
               }
             }, 3500);
+            window.setTimeout(() => {
+              const latest = mt5OrdersRef.current.find((x) => x.id === order.id);
+              if (latest && latest.status === 'SENT') {
+                setErrorBanner(
+                  `Order ${order.symbol} sudah dikirim ke MT5 namun belum mendapat konfirmasi broker setelah 6,5 detik. Cek tab Experts/Journal di MT5.`
+                );
+              }
+            }, 6500);
           }
         }
 
@@ -1618,8 +1692,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       });
 
       const hasMt5Credentials = Boolean(mt5ConfigRef.current.hasKey || mt5CloudVerifierRef.current?.keyHash);
-      if (mt5ConfigRef.current.enabled && !hasMt5Credentials && (createdList.length > 0 || closedList.length > 0)) {
-        setErrorBanner('Auto-Sync MT5 aktif, tetapi Kata Kunci MT5 belum tersimpan di server. Buka tab MT5 Auto-Sync lalu klik Simpan & Hubungkan MT5.');
+      const hasTradeAction = createdList.length > 0 || closedList.length > 0;
+      if (hasTradeAction) {
+        if (mt5ConfigRef.current.enabled && !hasMt5Credentials) {
+          setErrorBanner(
+            'Auto-Sync MT5 aktif, tetapi Kata Kunci MT5 belum tersimpan di server. Buka menu MT5 Auto-Sync lalu klik Simpan & Hubungkan MT5.'
+          );
+        } else if (!mt5ConfigRef.current.enabled && mt5ConfigRef.current.mt5Login) {
+          setErrorBanner(
+            `Entry tercatat di web, tetapi TIDAK dikirim ke MT5 karena Auto-Sync untuk Login ${mt5ConfigRef.current.mt5Login} sedang NONAKTIF. Aktifkan di menu MT5 Auto-Sync.`
+          );
+        }
       }
       const mt5Enabled = Boolean(mt5ConfigRef.current.enabled && hasMt5Credentials);
 

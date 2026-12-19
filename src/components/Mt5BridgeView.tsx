@@ -73,6 +73,9 @@ export function Mt5BridgeView() {
 
   const [saving, setSaving] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
+  const [refreshFeedback, setRefreshFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const defaultOrigin =
@@ -238,6 +241,76 @@ export function Mt5BridgeView() {
     }
   };
 
+  const handleRefreshStatus = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshFeedback(null);
+    try {
+      const [result] = await Promise.all([refreshMt5Status({ force: true }), loadEaScript()]);
+      const timeLabel = formatDateInZone(result.refreshedAt, timezone).split(' ').pop() || result.refreshedAt;
+      if (!result.ok) {
+        setRefreshFeedback({
+          type: 'err',
+          text: `Gagal menyegarkan status MT5 (${timeLabel}): ${result.error || 'Server tidak merespons.'}`,
+        });
+      } else if (result.connected) {
+        setRefreshFeedback({
+          type: 'ok',
+          text: `Status MT5 disegarkan (${timeLabel}) — Terminal MT5 ONLINE${
+            result.pendingCount > 0 ? ` · ${result.pendingCount} order menunggu` : ' · siap menerima entry'
+          }.`,
+        });
+      } else if (!result.enabled || !result.hasKey) {
+        setRefreshFeedback({
+          type: 'warn',
+          text: `Status MT5 disegarkan (${timeLabel}) — Auto-Sync belum aktif atau Kata Kunci MT5 belum tersimpan. Isi Login & Kunci lalu klik Simpan.`,
+        });
+      } else {
+        setRefreshFeedback({
+          type: 'warn',
+          text: `Status MT5 disegarkan (${timeLabel}) — Menunggu heartbeat dari EA SBT_MT5_AutoBridge v1.06 di MT5 (pastikan Algo Trading ON & URL WebRequest benar).`,
+        });
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleRetryOrder = async (ord: Mt5OrderCommand) => {
+    if (retryingOrderId) return;
+    setRetryingOrderId(ord.id);
+    try {
+      const clientClickedAt = new Date().toISOString();
+      const requestId = generateOrderRequestId();
+      const res = await dispatchMt5Order({
+        positionId: ord.positionId,
+        action: ord.action,
+        symbol: ord.symbol,
+        side: ord.side,
+        lotSize: ord.lotSize,
+        entryPrice: ord.entryPrice,
+        stopLoss: ord.stopLoss,
+        takeProfit: ord.takeProfit,
+        mt5Ticket: ord.mt5Ticket,
+        clientClickedAt,
+        requestId,
+      });
+      if (res) {
+        setRefreshFeedback({
+          type: 'ok',
+          text: `Order ulang ${ord.action} ${ord.symbol} (${ord.lotSize} lot) telah dikirim ke antrean MT5.`,
+        });
+      } else {
+        setRefreshFeedback({
+          type: 'err',
+          text: `Gagal mengirim ulang ${ord.symbol}. Pastikan Auto-Sync aktif dan MT5 online.`,
+        });
+      }
+    } finally {
+      setRetryingOrderId(null);
+    }
+  };
+
   const isConfigured = Boolean(mt5Config.mt5Login && mt5Config.hasKey);
   const latencySummary = useMemo(() => summarizeMt5Latencies(mt5Orders), [mt5Orders]);
 
@@ -255,13 +328,36 @@ export function Mt5BridgeView() {
 
         <button
           type="button"
-          onClick={() => void refreshMt5Status()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#131B2B] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded"
+          disabled={refreshing}
+          onClick={() => void handleRefreshStatus()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#131B2B] hover:bg-slate-800 disabled:opacity-60 border border-slate-700 text-slate-200 rounded cursor-pointer transition-colors"
         >
-          <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-          Segarkan Status MT5
+          <RefreshCw className={`w-3.5 h-3.5 text-amber-400 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Menyegarkan...' : 'Segarkan Status MT5'}
         </button>
       </div>
+
+      {refreshFeedback && (
+        <div
+          role="status"
+          className={`px-3 py-2 rounded border text-xs flex items-center justify-between gap-2 ${
+            refreshFeedback.type === 'ok'
+              ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+              : refreshFeedback.type === 'warn'
+              ? 'bg-amber-950/50 border-amber-500/40 text-amber-200'
+              : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
+          }`}
+        >
+          <span>{refreshFeedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshFeedback(null)}
+            className="text-[11px] opacity-75 hover:opacity-100 shrink-0 cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {/* Main Split: Credentials Form + Live Telemetry */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -930,6 +1026,17 @@ export function Mt5BridgeView() {
                       {lat.brokerFillMs !== undefined ? ` · Broker fill ${formatLatencyMs(lat.brokerFillMs)}` : ''}
                     </div>
                   )}
+                  {ord.status === 'FAILED' && (
+                    <button
+                      type="button"
+                      disabled={retryingOrderId === ord.id}
+                      onClick={() => void handleRetryOrder(ord)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${retryingOrderId === ord.id ? 'animate-spin' : ''}`} />
+                      {retryingOrderId === ord.id ? 'Mengirim ulang...' : 'Kirim Ulang Order'}
+                    </button>
+                  )}
                 </div>
               );
             })
@@ -1010,16 +1117,31 @@ export function Mt5BridgeView() {
                         {ord.mt5Ticket ? `#${ord.mt5Ticket}` : '—'}
                       </td>
                       <td
-                        className={`py-2.5 px-3 font-sans text-[11px] max-w-[280px] ${
+                        className={`py-2.5 px-3 font-sans text-[11px] max-w-[300px] ${
                           ord.status === 'FAILED' ? 'text-rose-300' : 'text-slate-400 truncate'
                         }`}
                         title={ord.status === 'FAILED' ? formatMt5BrokerError(ord.brokerMessage) : ord.brokerMessage}
                       >
-                        {ord.brokerMessage
-                          ? ord.status === 'FAILED'
-                            ? formatMt5BrokerError(ord.brokerMessage)
-                            : ord.brokerMessage
-                          : '—'}
+                        <div className="flex flex-col gap-1 items-start">
+                          <span>
+                            {ord.brokerMessage
+                              ? ord.status === 'FAILED'
+                                ? formatMt5BrokerError(ord.brokerMessage)
+                                : ord.brokerMessage
+                              : '—'}
+                          </span>
+                          {ord.status === 'FAILED' && (
+                            <button
+                              type="button"
+                              disabled={retryingOrderId === ord.id}
+                              onClick={() => void handleRetryOrder(ord)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 disabled:opacity-50 cursor-pointer"
+                            >
+                              <RefreshCw className={`w-2.5 h-2.5 ${retryingOrderId === ord.id ? 'animate-spin' : ''}`} />
+                              {retryingOrderId === ord.id ? 'Mengirim...' : 'Kirim Ulang'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

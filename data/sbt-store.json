@@ -3434,17 +3434,16 @@
         "watermarkVisible": true
       },
       "mt5Config": {
-        "enabled": false,
-        "mt5Login": "",
-        "secretHash": "",
-        "secretSalt": "",
-        "keyHint": "",
+        "enabled": true,
+        "mt5Login": "55443322",
+        "secretHash": "cf3db15595c442803f0d426b154f7f78adbb36115f201adccc54265726b61b2ffa617950d132e9823ede0863b911d2d60816f26e3aa8fbce4705987c3d852caf",
+        "secretSalt": "24c2abe78e8871fc65b24be094195e65",
+        "keyHint": "••••Key9",
         "symbolSuffix": "",
         "magicNumber": 202605,
         "slippagePoints": 30,
         "executionMode": "BRIDGE_EA",
-        "metaApiAccountId": "",
-        "updatedAt": "2026-12-19T12:00:24.215Z"
+        "updatedAt": "2026-12-19T00:00:00.000Z"
       },
       "mt5Telemetry": {
         "connected": false,
@@ -3452,6 +3451,152 @@
         "metaApiConfigured": false
       },
       "mt5Orders": [
+        {
+          "id": "mt5o_1797686252830_xd3ngh",
+          "requestId": "req_test_dedup_1797686252829",
+          "positionId": "pos_latency_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2665,
+          "stopLoss": 2650,
+          "takeProfit": 2690,
+          "status": "EXECUTED",
+          "mt5Ticket": 99442211,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "clientClickedAt": "2026-12-19T13:17:32.709Z",
+            "backendReceivedAt": "2026-12-19T13:17:32.830Z",
+            "queuedAt": "2026-12-19T13:17:32.830Z",
+            "mt5ReceivedAt": "2026-12-19T13:17:32.839Z",
+            "brokerConfirmedAt": "2026-12-19T13:17:32.843Z"
+          },
+          "latency": {
+            "webToBackendMs": 121,
+            "backendToMt5Ms": 9,
+            "totalToMt5Ms": 130,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 4
+          },
+          "createdAt": "2026-12-19T13:17:32.830Z",
+          "updatedAt": "2026-12-19T13:17:32.843Z",
+          "executedPrice": 2665.2
+        },
+        {
+          "id": "mt5o_1797686252824_2uf1ey",
+          "requestId": "req_1797686252824_5l4wm6",
+          "positionId": "mt5t_88112233",
+          "mt5Login": "99887766",
+          "action": "CLOSE",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.0899,
+          "stopLoss": 0,
+          "takeProfit": 0,
+          "status": "SENT",
+          "mt5Ticket": 88112233,
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-19T13:17:32.824Z",
+            "queuedAt": "2026-12-19T13:17:32.824Z",
+            "mt5ReceivedAt": "2026-12-19T13:17:32.839Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 15,
+            "totalToMt5Ms": 15,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-19T13:17:32.824Z",
+          "updatedAt": "2026-12-19T13:17:32.839Z"
+        },
+        {
+          "id": "mt5o_1797686252815_q1gxd0",
+          "requestId": "req_1797686252815_kzqntu",
+          "positionId": "pos_batch_2",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "lotSize": 0.1,
+          "entryPrice": 2660,
+          "stopLoss": 2675,
+          "takeProfit": 2630,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-19T13:17:32.815Z",
+            "queuedAt": "2026-12-19T13:17:32.815Z",
+            "mt5ReceivedAt": "2026-12-19T13:17:32.820Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 5,
+            "totalToMt5Ms": 5,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-19T13:17:32.815Z",
+          "updatedAt": "2026-12-19T13:17:32.820Z"
+        },
+        {
+          "id": "mt5o_1797686252811_047j7s",
+          "requestId": "req_1797686252811_4li7dt",
+          "positionId": "pos_batch_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "EURUSD",
+          "side": "LONG",
+          "lotSize": 0.05,
+          "entryPrice": 1.085,
+          "stopLoss": 1.08,
+          "takeProfit": 1.095,
+          "status": "SENT",
+          "brokerMessage": "Dikirim ke terminal MT5...",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-19T13:17:32.811Z",
+            "queuedAt": "2026-12-19T13:17:32.811Z",
+            "mt5ReceivedAt": "2026-12-19T13:17:32.820Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 9,
+            "totalToMt5Ms": 9,
+            "exceeds3sTarget": false
+          },
+          "createdAt": "2026-12-19T13:17:32.811Z",
+          "updatedAt": "2026-12-19T13:17:32.820Z"
+        },
+        {
+          "id": "mt5o_1797686252684_fymsut",
+          "requestId": "req_1797686252684_3rwk20",
+          "positionId": "pos_e2e_1",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2645.5,
+          "stopLoss": 2630,
+          "takeProfit": 2680,
+          "status": "EXECUTED",
+          "mt5Ticket": 77441122,
+          "brokerMessage": "MT5 Retcode 10009",
+          "timestamps": {
+            "backendReceivedAt": "2026-12-19T13:17:32.684Z",
+            "queuedAt": "2026-12-19T13:17:32.684Z",
+            "mt5ReceivedAt": "2026-12-19T13:17:32.776Z",
+            "brokerConfirmedAt": "2026-12-19T13:17:32.796Z"
+          },
+          "latency": {
+            "backendToMt5Ms": 92,
+            "totalToMt5Ms": 92,
+            "exceeds3sTarget": false,
+            "brokerFillMs": 20
+          },
+          "createdAt": "2026-12-19T13:17:32.684Z",
+          "updatedAt": "2026-12-19T13:17:32.796Z",
+          "executedPrice": 2645.6
+        },
         {
           "id": "mt5o_1797681624192_1ddg02",
           "requestId": "req_test_dedup_1797681624190",
@@ -3497,9 +3642,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T12:00:24.183Z",
             "queuedAt": "2026-12-19T12:00:24.183Z",
@@ -3511,7 +3656,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T12:00:24.183Z",
-          "updatedAt": "2026-12-19T12:00:24.204Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797681624172_ww52h1",
@@ -3525,8 +3670,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T12:00:24.172Z",
             "queuedAt": "2026-12-19T12:00:24.172Z",
@@ -3538,7 +3683,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T12:00:24.172Z",
-          "updatedAt": "2026-12-19T12:00:24.177Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797681624166_88qh40",
@@ -3552,8 +3697,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T12:00:24.166Z",
             "queuedAt": "2026-12-19T12:00:24.166Z",
@@ -3565,7 +3710,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T12:00:24.166Z",
-          "updatedAt": "2026-12-19T12:00:24.177Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797681624018_egu1ce",
@@ -3643,9 +3788,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T06:05:04.732Z",
             "queuedAt": "2026-12-19T06:05:04.732Z",
@@ -3657,7 +3802,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T06:05:04.732Z",
-          "updatedAt": "2026-12-19T06:05:04.762Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797660304715_myna1l",
@@ -3671,8 +3816,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T06:05:04.715Z",
             "queuedAt": "2026-12-19T06:05:04.715Z",
@@ -3684,7 +3829,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T06:05:04.715Z",
-          "updatedAt": "2026-12-19T06:05:04.723Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797660304711_tf4pcn",
@@ -3698,8 +3843,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-19T06:05:04.711Z",
             "queuedAt": "2026-12-19T06:05:04.711Z",
@@ -3711,7 +3856,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-19T06:05:04.711Z",
-          "updatedAt": "2026-12-19T06:05:04.723Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797660304568_w1tbsv",
@@ -3789,9 +3934,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:35:32.761Z",
             "queuedAt": "2026-12-18T17:35:32.762Z",
@@ -3803,7 +3948,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:35:32.762Z",
-          "updatedAt": "2026-12-18T17:35:32.784Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615332751_ng6ybo",
@@ -3817,8 +3962,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:35:32.751Z",
             "queuedAt": "2026-12-18T17:35:32.751Z",
@@ -3830,7 +3975,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:35:32.751Z",
-          "updatedAt": "2026-12-18T17:35:32.756Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615332747_qmthvp",
@@ -3844,8 +3989,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:35:32.747Z",
             "queuedAt": "2026-12-18T17:35:32.747Z",
@@ -3857,7 +4002,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:35:32.747Z",
-          "updatedAt": "2026-12-18T17:35:32.756Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615332644_2iw0ln",
@@ -3935,9 +4080,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:34:43.524Z",
             "queuedAt": "2026-12-18T17:34:43.524Z",
@@ -3949,7 +4094,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:34:43.524Z",
-          "updatedAt": "2026-12-18T17:34:43.540Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615283512_rbhbvo",
@@ -3963,8 +4108,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:34:43.512Z",
             "queuedAt": "2026-12-18T17:34:43.512Z",
@@ -3976,7 +4121,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:34:43.512Z",
-          "updatedAt": "2026-12-18T17:34:43.518Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615283506_4tbsyt",
@@ -3990,8 +4135,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:34:43.506Z",
             "queuedAt": "2026-12-18T17:34:43.506Z",
@@ -4003,7 +4148,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:34:43.506Z",
-          "updatedAt": "2026-12-18T17:34:43.518Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797615283414_9qy7wn",
@@ -4081,9 +4226,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:10:18.758Z",
             "queuedAt": "2026-12-18T17:10:18.758Z",
@@ -4095,7 +4240,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:10:18.758Z",
-          "updatedAt": "2026-12-18T17:10:18.796Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613818740_p8lucq",
@@ -4109,8 +4254,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:10:18.740Z",
             "queuedAt": "2026-12-18T17:10:18.740Z",
@@ -4122,7 +4267,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:10:18.740Z",
-          "updatedAt": "2026-12-18T17:10:18.750Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613818735_y4a4qq",
@@ -4136,8 +4281,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:10:18.735Z",
             "queuedAt": "2026-12-18T17:10:18.735Z",
@@ -4149,7 +4294,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:10:18.735Z",
-          "updatedAt": "2026-12-18T17:10:18.750Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613818591_mk36gq",
@@ -4227,9 +4372,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:08:20.841Z",
             "queuedAt": "2026-12-18T17:08:20.841Z",
@@ -4241,7 +4386,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:08:20.841Z",
-          "updatedAt": "2026-12-18T17:08:20.862Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613700824_2dvzxf",
@@ -4255,8 +4400,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:08:20.823Z",
             "queuedAt": "2026-12-18T17:08:20.824Z",
@@ -4268,7 +4413,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:08:20.824Z",
-          "updatedAt": "2026-12-18T17:08:20.833Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613700816_fuz1bm",
@@ -4282,8 +4427,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T17:08:20.816Z",
             "queuedAt": "2026-12-18T17:08:20.816Z",
@@ -4295,7 +4440,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T17:08:20.816Z",
-          "updatedAt": "2026-12-18T17:08:20.833Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797613700657_xhyig1",
@@ -4373,9 +4518,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:49:23.160Z",
             "queuedAt": "2026-12-18T16:49:23.160Z",
@@ -4387,7 +4532,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:49:23.160Z",
-          "updatedAt": "2026-12-18T16:49:23.178Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797612563149_4xu1bv",
@@ -4401,8 +4546,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:49:23.149Z",
             "queuedAt": "2026-12-18T16:49:23.149Z",
@@ -4414,7 +4559,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:49:23.149Z",
-          "updatedAt": "2026-12-18T16:49:23.154Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797612563144_5mts0n",
@@ -4428,8 +4573,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:49:23.144Z",
             "queuedAt": "2026-12-18T16:49:23.144Z",
@@ -4441,7 +4586,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:49:23.144Z",
-          "updatedAt": "2026-12-18T16:49:23.154Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797612563037_6ckzcj",
@@ -4519,9 +4664,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:04:11.827Z",
             "queuedAt": "2026-12-18T16:04:11.827Z",
@@ -4533,7 +4678,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:04:11.827Z",
-          "updatedAt": "2026-12-18T16:04:11.842Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609851817_gxwrxz",
@@ -4547,8 +4692,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:04:11.817Z",
             "queuedAt": "2026-12-18T16:04:11.817Z",
@@ -4560,7 +4705,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:04:11.817Z",
-          "updatedAt": "2026-12-18T16:04:11.822Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609851811_4axr34",
@@ -4574,8 +4719,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:04:11.811Z",
             "queuedAt": "2026-12-18T16:04:11.811Z",
@@ -4587,7 +4732,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:04:11.811Z",
-          "updatedAt": "2026-12-18T16:04:11.822Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609851709_iy33bd",
@@ -4665,9 +4810,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:54.242Z",
             "queuedAt": "2026-12-18T16:02:54.242Z",
@@ -4679,7 +4824,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:54.242Z",
-          "updatedAt": "2026-12-18T16:02:54.258Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609774233_nklhx3",
@@ -4693,8 +4838,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:54.233Z",
             "queuedAt": "2026-12-18T16:02:54.233Z",
@@ -4706,7 +4851,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:54.233Z",
-          "updatedAt": "2026-12-18T16:02:54.237Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609774230_83ueh6",
@@ -4720,8 +4865,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:54.230Z",
             "queuedAt": "2026-12-18T16:02:54.230Z",
@@ -4733,7 +4878,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:54.230Z",
-          "updatedAt": "2026-12-18T16:02:54.237Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609774096_y36rm1",
@@ -4811,9 +4956,9 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:15.612Z",
             "queuedAt": "2026-12-18T16:02:15.612Z",
@@ -4825,7 +4970,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:15.612Z",
-          "updatedAt": "2026-12-18T16:02:15.632Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609735596_6ffgvy",
@@ -4839,8 +4984,8 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:15.596Z",
             "queuedAt": "2026-12-18T16:02:15.596Z",
@@ -4852,7 +4997,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:15.596Z",
-          "updatedAt": "2026-12-18T16:02:15.603Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609735592_p13l1f",
@@ -4866,8 +5011,8 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "timestamps": {
             "backendReceivedAt": "2026-12-18T16:02:15.592Z",
             "queuedAt": "2026-12-18T16:02:15.592Z",
@@ -4879,7 +5024,7 @@
             "exceeds3sTarget": false
           },
           "createdAt": "2026-12-18T16:02:15.592Z",
-          "updatedAt": "2026-12-18T16:02:15.603Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797609735456_7eb4dr",
@@ -4923,11 +5068,11 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T11:45:33.511Z",
-          "updatedAt": "2026-12-18T16:02:15.438Z",
+          "updatedAt": "2026-12-19T13:17:32.666Z",
           "timestamps": {
             "mt5ReceivedAt": "2026-12-18T16:02:15.438Z"
           },
@@ -4944,10 +5089,10 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T11:45:33.503Z",
-          "updatedAt": "2026-12-17T11:45:33.507Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797507933500_sxyn32",
@@ -4960,10 +5105,10 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T11:45:33.500Z",
-          "updatedAt": "2026-12-17T11:45:33.507Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797507933402_zkhxba",
@@ -4994,11 +5139,11 @@
           "entryPrice": 2645.5,
           "stopLoss": 2630,
           "takeProfit": 2680,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 77441122,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T11:44:54.095Z",
-          "updatedAt": "2026-12-17T11:44:54.239Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797504851589_n08ry5",
@@ -5011,11 +5156,11 @@
           "entryPrice": 1.0899,
           "stopLoss": 0,
           "takeProfit": 0,
-          "status": "SENT",
+          "status": "FAILED",
           "mt5Ticket": 88112233,
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T10:54:11.589Z",
-          "updatedAt": "2026-12-17T11:44:54.239Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797504851581_87mfi6",
@@ -5028,10 +5173,10 @@
           "entryPrice": 2660,
           "stopLoss": 2675,
           "takeProfit": 2630,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T10:54:11.581Z",
-          "updatedAt": "2026-12-17T10:54:11.585Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797504851578_zsev42",
@@ -5044,10 +5189,10 @@
           "entryPrice": 1.085,
           "stopLoss": 1.08,
           "takeProfit": 1.095,
-          "status": "SENT",
-          "brokerMessage": "Dikirim ke terminal MT5...",
+          "status": "FAILED",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).",
           "createdAt": "2026-12-17T10:54:11.578Z",
-          "updatedAt": "2026-12-17T10:54:11.585Z"
+          "updatedAt": "2026-12-19T13:17:32.666Z"
         },
         {
           "id": "mt5o_1797504851424_5q1v2c",
@@ -5230,7 +5375,3735 @@
           "executedPrice": 2645.6
         }
       ]
+    },
+    "uid_kv_race_test": {
+      "watchlists": [
+        {
+          "id": "wl_macro_core",
+          "name": "Institutional Macro Core",
+          "symbols": [
+            "XAUUSD",
+            "DXY",
+            "EURUSD",
+            "GBPUSD",
+            "USDJPY",
+            "BTCUSD",
+            "ETHUSD",
+            "SPX500",
+            "US10Y",
+            "WTI"
+          ]
+        },
+        {
+          "id": "wl_idx_equities",
+          "name": "Global & IDX Equities",
+          "symbols": [
+            "NVDA",
+            "AAPL",
+            "MSFT",
+            "NAS100",
+            "BBCA.JK",
+            "BBRI.JK",
+            "TLKM.JK"
+          ]
+        }
+      ],
+      "layouts": [
+        {
+          "id": "layout_default",
+          "name": "Gold & Macro Dual View",
+          "grid": "1x1",
+          "panes": [
+            {
+              "paneId": "pane_1",
+              "symbol": "XAUUSD",
+              "timeframe": "1h",
+              "chartType": "candlestick",
+              "indicators": [
+                {
+                  "instanceId": "ema_20_init",
+                  "id": "EMA",
+                  "name": "Exponential Moving Average (EMA)",
+                  "category": "Trend",
+                  "placement": "overlay",
+                  "visible": true,
+                  "color": "#F59E0B",
+                  "params": {
+                    "period": 20
+                  }
+                },
+                {
+                  "instanceId": "rsi_14_init",
+                  "id": "RSI",
+                  "name": "Relative Strength Index (RSI)",
+                  "category": "Momentum",
+                  "placement": "oscillator",
+                  "visible": true,
+                  "color": "#06B6D4",
+                  "params": {
+                    "period": 14
+                  }
+                }
+              ]
+            }
+          ],
+          "updatedAt": "2026-12-07T14:21:35.552Z"
+        }
+      ],
+      "drawings": [
+        {
+          "id": "drw_1796735766852_2y8n",
+          "symbol": "BTCUSD",
+          "type": "rectangle",
+          "points": [
+            {
+              "time": 1796436000,
+              "price": 45725.01
+            },
+            {
+              "time": 1796815800,
+              "price": 45370.57
+            }
+          ],
+          "color": "#FF9800",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-08T13:16:06.852Z"
+        },
+        {
+          "id": "drw_1796830165756_3jao",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1796169600,
+              "price": 3668.7
+            },
+            {
+              "time": 1796702400,
+              "price": 3769.48
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:29:25.756Z"
+        },
+        {
+          "id": "drw_1796830186931_otmb",
+          "symbol": "XAUUSD",
+          "type": "rectangle",
+          "points": [
+            {
+              "time": 1796342400,
+              "price": 3754.99
+            },
+            {
+              "time": 1796745600,
+              "price": 3641.61
+            }
+          ],
+          "color": "#FF9800",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:29:46.931Z"
+        },
+        {
+          "id": "drw_1796830376124_ygwm",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1795651200,
+              "price": 3569.94
+            },
+            {
+              "time": 1796169600,
+              "price": 3746.3
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:32:56.124Z"
+        },
+        {
+          "id": "drw_1796830376924_yd0u",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1796371200,
+              "price": 3645.52
+            },
+            {
+              "time": 1796731200,
+              "price": 3689.27
+            },
+            {
+              "time": 1796731200,
+              "price": 3623.65
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:32:56.924Z"
+        },
+        {
+          "id": "drw_1796830377939_dzfa",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1795507200,
+              "price": 3595.13
+            },
+            {
+              "time": 1796068800,
+              "price": 3721.11
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:32:57.939Z"
+        },
+        {
+          "id": "drw_1796830449845_uubb",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 4006.01
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:34:09.845Z"
+        },
+        {
+          "id": "drw_1796830451419_m3wv",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:34:11.419Z"
+        },
+        {
+          "id": "drw_1796830453157_xjpy",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:34:13.157Z"
+        },
+        {
+          "id": "drw_1796830499327_ll4t",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 4006.01
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:34:59.327Z"
+        },
+        {
+          "id": "drw_1796830500344_3mc4",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:35:00.344Z"
+        },
+        {
+          "id": "drw_1796830501847_l9l9",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:35:01.847Z"
+        },
+        {
+          "id": "drw_1796830556134_ipaw",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 4006.01
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:35:56.135Z"
+        },
+        {
+          "id": "drw_1796830557398_s0l2",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:35:57.398Z"
+        },
+        {
+          "id": "drw_1796830558891_86ah",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:35:58.891Z"
+        },
+        {
+          "id": "drw_1796830621843_4sxc",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 4006.01
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:37:01.843Z"
+        },
+        {
+          "id": "drw_1796830622644_q6s7",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:37:02.644Z"
+        },
+        {
+          "id": "drw_1796830624221_xhpf",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:37:04.221Z"
+        },
+        {
+          "id": "drw_1796830669036_ikul",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 4006.01
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:37:49.036Z"
+        },
+        {
+          "id": "drw_1796830670115_kubb",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:37:50.115Z"
+        },
+        {
+          "id": "drw_1796830671545_yfb1",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:37:51.545Z"
+        },
+        {
+          "id": "drw_1796830736982_6kir",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 3961
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:38:56.982Z"
+        },
+        {
+          "id": "drw_1796830738189_bi7b",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:38:58.189Z"
+        },
+        {
+          "id": "drw_1796830740146_dpmj",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3938.49
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:39:00.146Z"
+        },
+        {
+          "id": "drw_1796830756194_695d",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1794211200,
+              "price": 3735.94
+            },
+            {
+              "time": 1795046400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:39:16.194Z"
+        },
+        {
+          "id": "drw_1796830818293_0mxx",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 3961
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:40:18.293Z"
+        },
+        {
+          "id": "drw_1796830819388_1jmi",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:40:19.388Z"
+        },
+        {
+          "id": "drw_1796830820616_dn0y",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3938.49
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:40:20.616Z"
+        },
+        {
+          "id": "drw_1796830867956_vz1j",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 3961
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:41:07.956Z"
+        },
+        {
+          "id": "drw_1796830869024_zqta",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:41:09.024Z"
+        },
+        {
+          "id": "drw_1796830870366_l64v",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3938.49
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:41:10.366Z"
+        },
+        {
+          "id": "drw_1796830915395_louq",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 3961
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:41:55.395Z"
+        },
+        {
+          "id": "drw_1796830917037_9k6s",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:41:57.037Z"
+        },
+        {
+          "id": "drw_1796830918619_i4bh",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3938.49
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:41:58.619Z"
+        },
+        {
+          "id": "drw_1796830934306_spj1",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1794211200,
+              "price": 3735.94
+            },
+            {
+              "time": 1795046400,
+              "price": 3961
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:42:14.306Z"
+        },
+        {
+          "id": "drw_1796830979971_tjuw",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1794254400,
+              "price": 3690.93
+            },
+            {
+              "time": 1794945600,
+              "price": 3961
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:42:59.971Z"
+        },
+        {
+          "id": "drw_1796830981157_exrn",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3825.96
+            },
+            {
+              "time": 1796025600,
+              "price": 3871.87
+            },
+            {
+              "time": 1796025600,
+              "price": 3803
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:43:01.157Z"
+        },
+        {
+          "id": "drw_1796830982683_se4g",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1793750400,
+              "price": 3735.94
+            },
+            {
+              "time": 1794542400,
+              "price": 3938.49
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:43:02.683Z"
+        },
+        {
+          "id": "drw_1796831053236_9ibw",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1795797000,
+              "price": 3690.93
+            },
+            {
+              "time": 1796256000,
+              "price": 3938.49
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:44:13.236Z"
+        },
+        {
+          "id": "drw_1796831054446_x1z5",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1796414400,
+              "price": 3803.46
+            },
+            {
+              "time": 1796774400,
+              "price": 3849.1
+            },
+            {
+              "time": 1796774400,
+              "price": 3780.64
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:44:14.446Z"
+        },
+        {
+          "id": "drw_1796831056037_sfcs",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3735.94
+            },
+            {
+              "time": 1796356800,
+              "price": 3893.48
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:44:16.037Z"
+        },
+        {
+          "id": "drw_1796831120290_txdi",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1795797000,
+              "price": 3690.93
+            },
+            {
+              "time": 1796256000,
+              "price": 3938.49
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T15:45:20.290Z"
+        },
+        {
+          "id": "drw_1796831121790_kfms",
+          "symbol": "XAUUSD",
+          "type": "long_position",
+          "points": [
+            {
+              "time": 1796414400,
+              "price": 3803.46
+            },
+            {
+              "time": 1796774400,
+              "price": 3849.1
+            },
+            {
+              "time": 1796774400,
+              "price": 3780.64
+            }
+          ],
+          "color": "#089981",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:45:21.790Z"
+        },
+        {
+          "id": "drw_1796831123992_bkqf",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1795550400,
+              "price": 3735.94
+            },
+            {
+              "time": 1796356800,
+              "price": 3893.48
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:45:23.992Z"
+        },
+        {
+          "id": "drw_1796831134401_7uu1",
+          "symbol": "BTCUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1795996800,
+              "price": 56220.79
+            },
+            {
+              "time": 1796529600,
+              "price": 64912.08
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T15:45:34.401Z"
+        },
+        {
+          "id": "drw_1796833128858_83z0",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1796205600,
+              "price": 3544.63
+            },
+            {
+              "time": 1796360400,
+              "price": 3601.26
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T16:18:48.858Z"
+        },
+        {
+          "id": "drw_1796833130370_gdtq",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1796241600,
+              "price": 3665.97
+            },
+            {
+              "time": 1796598000,
+              "price": 3528.45
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T16:18:50.370Z"
+        },
+        {
+          "id": "drw_1796833146878_1kz9",
+          "symbol": "XAUUSD",
+          "type": "rectangle",
+          "points": [
+            {
+              "time": 1796349600,
+              "price": 3649.79
+            },
+            {
+              "time": 1796104800,
+              "price": 3520.36
+            }
+          ],
+          "color": "#FF9800",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T16:19:06.878Z"
+        },
+        {
+          "id": "drw_1796833210616_k06d",
+          "symbol": "XAUUSD",
+          "type": "trendline",
+          "points": [
+            {
+              "time": 1796194800,
+              "price": 3544.63
+            },
+            {
+              "time": 1796385600,
+              "price": 3633.61
+            }
+          ],
+          "color": "#2962FF",
+          "strokeWidth": 2,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "createdAt": "2026-12-09T16:20:10.616Z"
+        },
+        {
+          "id": "drw_1796833211845_7zs6",
+          "symbol": "XAUUSD",
+          "type": "fibonacci",
+          "points": [
+            {
+              "time": 1796295600,
+              "price": 3682.15
+            },
+            {
+              "time": 1796688000,
+              "price": 3520.36
+            }
+          ],
+          "color": "#787B86",
+          "strokeWidth": 1,
+          "lineStyle": "solid",
+          "fillOpacity": 0.18,
+          "showPriceLabels": true,
+          "showStats": true,
+          "fibConfigs": [
+            {
+              "enabled": true,
+              "ratio": 0,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.236,
+              "color": "#F23645"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.382,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.5,
+              "color": "#4CAF50"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.618,
+              "color": "#089981"
+            },
+            {
+              "enabled": true,
+              "ratio": 0.786,
+              "color": "#0097A7"
+            },
+            {
+              "enabled": true,
+              "ratio": 1,
+              "color": "#787B86"
+            },
+            {
+              "enabled": true,
+              "ratio": 1.618,
+              "color": "#2962FF"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.618,
+              "color": "#801922"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.2,
+              "color": "#9C27B0"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.236,
+              "color": "#880E4F"
+            },
+            {
+              "enabled": false,
+              "ratio": -0.2,
+              "color": "#FF9800"
+            },
+            {
+              "enabled": false,
+              "ratio": 1.414,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.272,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 2.414,
+              "color": "#388E3C"
+            },
+            {
+              "enabled": false,
+              "ratio": 2,
+              "color": "#00796B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3,
+              "color": "#00838F"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.272,
+              "color": "#5D606B"
+            },
+            {
+              "enabled": false,
+              "ratio": 3.414,
+              "color": "#1976D2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4,
+              "color": "#B22833"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.272,
+              "color": "#7B1FA2"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.414,
+              "color": "#AD1457"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.618,
+              "color": "#9C6B14"
+            },
+            {
+              "enabled": false,
+              "ratio": 4.764,
+              "color": "#00796B"
+            }
+          ],
+          "fibTrendLineVisible": true,
+          "fibTrendLineColor": "#787B86",
+          "fibTrendLineStyle": "dashed",
+          "fibShowBackground": true,
+          "fibBgOpacity": 0.12,
+          "createdAt": "2026-12-09T16:20:11.846Z"
+        }
+      ],
+      "positions": [
+        {
+          "id": "pos_1797265497866_gty",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3670.94,
+          "stopLoss": 3656.46,
+          "takeProfit": 3700.51,
+          "lotSize": 0.1,
+          "status": "OPEN",
+          "openedAt": "2026-12-14T16:24:57.866Z"
+        },
+        {
+          "id": "pos_1796836563800_zg2",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "entryPrice": 3783.45,
+          "stopLoss": 3798.67,
+          "takeProfit": 3753.01,
+          "lotSize": 0.2,
+          "status": "CLOSED",
+          "openedAt": "2026-12-09T17:16:03.800Z",
+          "notes": "Test Resistance Short",
+          "closePrice": 3783.85,
+          "closedAt": "2026-12-09T17:16:25.438Z"
+        },
+        {
+          "id": "pos_1796836560062_gro",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3783.87,
+          "stopLoss": 3768.93,
+          "takeProfit": 3829.45,
+          "lotSize": 0.5,
+          "status": "CLOSED",
+          "openedAt": "2026-12-09T17:16:00.062Z",
+          "notes": "Test Breakout Buy Chart",
+          "closePrice": 3768.93,
+          "closedAt": "2026-12-10T02:14:33.506Z"
+        },
+        {
+          "id": "pos_1796836408209_kdo",
+          "symbol": "XAUUSD",
+          "side": "SHORT",
+          "entryPrice": 3782.99,
+          "stopLoss": 3798.02,
+          "takeProfit": 3752.63,
+          "lotSize": 0.2,
+          "status": "CLOSED",
+          "openedAt": "2026-12-09T17:13:28.209Z",
+          "notes": "Test Resistance Short",
+          "closePrice": 3752.63,
+          "closedAt": "2026-12-13T16:47:40.147Z"
+        },
+        {
+          "id": "pos_1796836404818_9od",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 3783.47,
+          "stopLoss": 3768.29,
+          "takeProfit": 3828.81,
+          "lotSize": 0.5,
+          "status": "CLOSED",
+          "openedAt": "2026-12-09T17:13:24.818Z",
+          "notes": "Test Breakout Buy Chart",
+          "closePrice": 3768.29,
+          "closedAt": "2026-12-10T02:14:33.506Z"
+        }
+      ],
+      "alerts": [
+        {
+          "id": "alert_1796653343460",
+          "type": "PRICE",
+          "symbol": "XAUUSD",
+          "condition": "ABOVE",
+          "targetValue": 2700,
+          "message": "E2E Gold breakout alert",
+          "channels": [
+            "web",
+            "browser"
+          ],
+          "active": true,
+          "triggered": false,
+          "createdAt": "2026-12-07T14:22:23.460Z"
+        },
+        {
+          "id": "alert_demo_1",
+          "type": "PRICE",
+          "symbol": "XAUUSD",
+          "condition": "ABOVE",
+          "targetValue": 2700,
+          "message": "XAUUSD crossed institutional psychological $2,700 level",
+          "channels": [
+            "web",
+            "browser"
+          ],
+          "active": true,
+          "triggered": false,
+          "createdAt": "2026-12-07T14:21:35.552Z"
+        }
+      ],
+      "notifications": [
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.1 lot @ 3670.94 (SL 3656.46 · TP 3700.51)",
+          "severity": "success",
+          "id": "notif_1797265498289_3qe5",
+          "createdAt": "2026-12-14T16:24:58.289Z",
+          "read": false
+        },
+        {
+          "id": "notif_1797265488110_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3670.93 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-14T16:24:48.110Z",
+          "read": false
+        },
+        {
+          "id": "notif_1797265488110_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3670.93 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-14T16:24:48.110Z",
+          "read": false
+        },
+        {
+          "title": "Posisi XAUUSD SHORT Ditutup",
+          "body": "Exit @ 3783.85 (-$8)",
+          "severity": "warning",
+          "id": "notif_1796836585562_icq1",
+          "createdAt": "2026-12-09T17:16:25.562Z",
+          "read": false
+        },
+        {
+          "title": "SL / TP Diperbarui: XAUUSD",
+          "body": "SL 3798.67 · TP 3753.01",
+          "severity": "info",
+          "id": "notif_1796836584373_cgd9",
+          "createdAt": "2026-12-09T17:16:24.373Z",
+          "read": false
+        },
+        {
+          "title": "Entry SHORT XAUUSD Tercatat",
+          "body": "0.2 lot @ 3783.45 (SL 3798.67 · TP 3753.27)",
+          "severity": "success",
+          "id": "notif_1796836563832_boa2",
+          "createdAt": "2026-12-09T17:16:03.832Z",
+          "read": false
+        },
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.5 lot @ 3783.87 (SL 3768.93 · TP 3829.45)",
+          "severity": "success",
+          "id": "notif_1796836560209_imq6",
+          "createdAt": "2026-12-09T17:16:00.209Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836553057_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.84 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:15:53.057Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836553057_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.84 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:15:53.057Z",
+          "read": false
+        },
+        {
+          "title": "Entry SHORT XAUUSD Tercatat",
+          "body": "0.2 lot @ 3782.99 (SL 3798.02 · TP 3752.63)",
+          "severity": "success",
+          "id": "notif_1796836408382_tbvr",
+          "createdAt": "2026-12-09T17:13:28.382Z",
+          "read": false
+        },
+        {
+          "title": "Entry LONG XAUUSD Tercatat",
+          "body": "0.5 lot @ 3783.47 (SL 3768.29 · TP 3828.81)",
+          "severity": "success",
+          "id": "notif_1796836404929_l42n",
+          "createdAt": "2026-12-09T17:13:24.929Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836398227_alert_1796653343460",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.01 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:13:18.227Z",
+          "read": false
+        },
+        {
+          "id": "notif_1796836398227_alert_demo_1",
+          "title": "Price Alert Triggered: XAUUSD",
+          "body": "XAUUSD reached 3783.01 (ABOVE 2700)",
+          "severity": "warning",
+          "createdAt": "2026-12-09T17:13:18.227Z",
+          "read": false
+        },
+        {
+          "title": "Alert Created: XAUUSD",
+          "body": "E2E Gold breakout alert",
+          "severity": "info",
+          "id": "notif_1796653343479_4bh4",
+          "createdAt": "2026-12-07T14:22:23.479Z",
+          "read": false
+        },
+        {
+          "id": "notif_welcome",
+          "title": "Surya Baffet Terminal Ready",
+          "body": "Live market adapters, Macro Radar RSS feeds, Economic Calendar (WIB), and Surya AI are connected.",
+          "severity": "info",
+          "createdAt": "2026-12-07T14:21:35.552Z",
+          "read": false
+        }
+      ],
+      "chatThreads": [
+        {
+          "id": "thread_1796733817640",
+          "title": "Ringkas kondisi harga XAUUSD dan BTCUSD sa",
+          "messages": [
+            {
+              "id": "msg_1796733818287_u",
+              "role": "user",
+              "content": "Ringkas kondisi harga XAUUSD dan BTCUSD saat ini dalam 3 poin.",
+              "createdAt": "2026-12-08T12:43:38.287Z"
+            },
+            {
+              "id": "msg_1796733823670_a",
+              "role": "assistant",
+              "content": "Berikut adalah ringkasan kondisi XAUUSD dan BTCUSD saat ini berdasarkan data telemetri terminal:\n\n1.  **XAUUSD (Gold):** Emas diperdagangkan di level **3770.94**, mencatatkan kenaikan moderat sebesar **+0.24%**. Pergerakan ini terjadi di tengah penguatan DXY (+0.28%) ke 104.935, yang secara tradisional merupakan hambatan bagi emas, namun ketahanan harga saat ini menunjukkan adanya permintaan *safe-haven* atau lindung nilai yang kuat.\n\n2.  **BTCUSD (Bitcoin):** Bitcoin menunjukkan performa yang cukup solid dengan kenaikan **+1.72%**, berada di level **47776.74**. Momentum *bullish* ini cukup kontras dibandingkan dengan pasar ekuitas (SPX500 turun -1.02%), yang mengindikasikan adanya aliran modal masuk ke aset digital di tengah sentimen pasar yang sedang menimbang-nimbang kebijakan moneter (diskusi mengenai The Fed).\n\n3.  **Divergensi Aset:** Terdapat divergensi menarik di mana XAUUSD dan BTCUSD sama-sama menguat meskipun DXY menguat (korelasi terbalik yang biasa terjadi sedikit terdistorsi). Hal ini menyiratkan bahwa pelaku pasar mungkin sedang memposisikan diri terhadap ketidakpastian kebijakan pasca-pernyataan dari jajaran pejabat Fed (seperti Kevin Warsh) yang menjadi fokus utama di Macro Radar kami.\n\n*Disklaimer: Analisis ini berdasarkan data pasar saat ini dan bukan merupakan jaminan profit. Harap gunakan manajemen risiko yang ketat.*",
+              "modelUsed": "gemini-3.1-flash-lite",
+              "sources": [],
+              "createdAt": "2026-12-08T12:43:43.670Z"
+            }
+          ],
+          "updatedAt": "2026-12-08T12:43:43.670Z"
+        },
+        {
+          "id": "thread_1796732153499",
+          "title": "cek",
+          "messages": [
+            {
+              "id": "msg_1796732153499_u",
+              "role": "user",
+              "content": "cek",
+              "createdAt": "2026-12-08T12:15:53.499Z"
+            },
+            {
+              "id": "msg_1796732252986_a",
+              "role": "assistant",
+              "content": "**SURYA AI — Terminal Check (LIVE)**\n\n**1. Snapshot Pasar Utama:**\n* **XAUUSD:** `3776.16` (+0.54%) — Menguat solid meskipun DXY naik, menandakan permintaan *safe-haven* / lindung nilai inflasi tetap kuat.\n* **DXY:** `104.884` (+0.23%) — Menguat seiring sentimen *hawkish* The Fed.\n* **US10Y / US02Y:** `5.004%` (-0.36%) / `4.832%` (0%) — Yield tenor panjang masih bertahan di atas 5%, menjaga tekanan pada aset berisiko.\n* **Forex Majors:** EURUSD `1.0841` (-0.24%), GBPUSD `1.29862` (-0.07%), USDJPY `160.613` (+0.18%).\n* **Equities & Volatilitas:** SPX500 `7222.54` (-1.02%) terkoreksi, sementara VIX turun ke `22.17` (-4.69%).\n* **Crypto & Komoditas:** BTCUSD `48063.87` (+1.25%), WTI `82.41` (+1.01%).\n\n**2. Macro Radar & Katalis Terdekat:**\n* **The Fed:** Survei terbaru menunjukkan kekhawatiran inflasi pasca-kenaikan Desember memicu ekspektasi kenaikan suku bunga lanjutan pada musim semi.\n* **Geopolitik:** Uni Eropa mempertimbangkan larangan transaksi KuCoin dalam paket sanksi baru terhadap Rusia.\n* **Kalender Ekonomi (High-Impact):**\n  * **EUR:** Pidato ECB President-Designate Hernandez de Cos (7 Des, 13:30 UTC).\n  * **AUD:** RBA Cash Rate & Rate Statement (8 Des, 03:30 UTC) — Fcst: `4.85%` (Prev: `4.85%`).\n  * **NZD:** RBNZ Official Cash Rate (9 Des, 01:00 UTC) — Fcst: `3.00%` (Prev: `2.75%`).\n\nAset atau *pair* mana yang ingin Anda bedah struktur teknikal (SMC/MTF) atau skenario makronya?",
+              "modelUsed": "gemini-4-hydrogen",
+              "sources": [],
+              "createdAt": "2026-12-08T12:17:32.986Z"
+            }
+          ],
+          "updatedAt": "2026-12-08T12:17:32.986Z"
+        },
+        {
+          "id": "thread_default",
+          "title": "Bagaimana kondisi fundamental Gold (XAUUSD",
+          "messages": [],
+          "updatedAt": "2026-12-07T14:21:35.552Z"
+        }
+      ],
+      "aiDailyUsage": {
+        "date": "2026-12-08",
+        "count": 2
+      },
+      "notificationSettings": {
+        "browserEnabled": true,
+        "emailEnabled": false,
+        "emailAddress": "",
+        "telegramEnabled": false,
+        "telegramChatId": ""
+      },
+      "chartAppearance": {
+        "presetId": "sbt_slate",
+        "background": "#090E18",
+        "gridColor": "#131C2E",
+        "gridStyle": "dashed",
+        "upColor": "#10B981",
+        "downColor": "#EF4444",
+        "wickUpColor": "#10B981",
+        "wickDownColor": "#EF4444",
+        "borderUpColor": "#10B981",
+        "borderDownColor": "#EF4444",
+        "textColor": "#94A3B8",
+        "crosshairColor": "#475569",
+        "watermarkVisible": true
+      },
+      "mt5Config": {
+        "enabled": false,
+        "mt5Login": "",
+        "secretHash": "",
+        "secretSalt": "",
+        "keyHint": "",
+        "symbolSuffix": "",
+        "magicNumber": 202605,
+        "slippagePoints": 30,
+        "executionMode": "BRIDGE_EA",
+        "metaApiAccountId": "",
+        "updatedAt": "2026-12-19T13:17:32.847Z"
+      },
+      "mt5Telemetry": {
+        "connected": false,
+        "lastHeartbeatAt": null,
+        "metaApiConfigured": false
+      },
+      "mt5Orders": [
+        {
+          "id": "mt5o_kv_race_test",
+          "positionId": "pos_kv_race",
+          "mt5Login": "99887766",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2650,
+          "stopLoss": 2635,
+          "takeProfit": 2680,
+          "status": "PENDING",
+          "createdAt": "2026-12-17T11:00:00.000Z",
+          "updatedAt": "2026-12-17T11:00:00.000Z"
+        }
+      ]
+    },
+    "uid_route_test_1797686252956": {
+      "watchlists": [
+        {
+          "id": "wl_macro_core",
+          "name": "Institutional Macro Core",
+          "symbols": [
+            "XAUUSD",
+            "DXY",
+            "EURUSD",
+            "GBPUSD",
+            "USDJPY",
+            "BTCUSD",
+            "ETHUSD",
+            "SOLUSD",
+            "SPX500",
+            "US10Y",
+            "WTI"
+          ]
+        },
+        {
+          "id": "wl_crypto_247",
+          "name": "Crypto Spot 24/7",
+          "symbols": [
+            "BTCUSD",
+            "ETHUSD",
+            "SOLUSD",
+            "BNBUSD",
+            "XRPUSD",
+            "AVAXUSD",
+            "ADAUSD",
+            "DOGEUSD",
+            "LINKUSD",
+            "DOTUSD",
+            "TONUSD",
+            "SUIUSD",
+            "LTCUSD",
+            "NEARUSD",
+            "TRXUSD",
+            "UNIUSD",
+            "PEPEUSD",
+            "SHIBUSD"
+          ]
+        },
+        {
+          "id": "wl_idx_equities",
+          "name": "Global & IDX Equities",
+          "symbols": [
+            "NVDA",
+            "AAPL",
+            "MSFT",
+            "NAS100",
+            "BBCA.JK",
+            "BBRI.JK",
+            "TLKM.JK"
+          ]
+        }
+      ],
+      "layouts": [
+        {
+          "id": "layout_default",
+          "name": "Gold & Macro Dual View",
+          "grid": "1x1",
+          "panes": [
+            {
+              "paneId": "pane_1",
+              "symbol": "XAUUSD",
+              "timeframe": "15m",
+              "chartType": "candlestick",
+              "indicators": [
+                {
+                  "instanceId": "ema_20_init",
+                  "id": "EMA",
+                  "name": "Exponential Moving Average (EMA)",
+                  "category": "Trend",
+                  "placement": "overlay",
+                  "visible": true,
+                  "color": "#2962FF",
+                  "source": "close",
+                  "lineWidth": 2,
+                  "lineStyle": "solid",
+                  "opacity": 1,
+                  "params": {
+                    "period": 20
+                  }
+                },
+                {
+                  "instanceId": "rsi_14_init",
+                  "id": "RSI",
+                  "name": "Relative Strength Index (RSI)",
+                  "category": "Momentum",
+                  "placement": "oscillator",
+                  "visible": true,
+                  "color": "#06B6D4",
+                  "source": "close",
+                  "lineWidth": 2,
+                  "lineStyle": "solid",
+                  "opacity": 1,
+                  "params": {
+                    "period": 14
+                  }
+                }
+              ]
+            }
+          ],
+          "updatedAt": "2026-12-19T13:17:32.956Z"
+        }
+      ],
+      "chartAppearance": {
+        "presetId": "pure_black_vivid",
+        "background": "#000000",
+        "gridColor": "#1E2430",
+        "gridStyle": "dashed",
+        "upColor": "#00FF00",
+        "downColor": "#FF0000",
+        "wickUpColor": "#00FF00",
+        "wickDownColor": "#FF0000",
+        "borderUpColor": "#00FF00",
+        "borderDownColor": "#FF0000",
+        "textColor": "#2962FF",
+        "crosshairColor": "#787B86",
+        "watermarkVisible": true
+      },
+      "drawings": [],
+      "positions": [
+        {
+          "id": "pos_demo_1",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "entryPrice": 2632.5,
+          "stopLoss": 2615,
+          "takeProfit": 2685,
+          "lotSize": 0.25,
+          "status": "OPEN",
+          "openedAt": "2026-12-17T13:17:32.956Z",
+          "notes": "Breakout above daily order block with falling US10Y real yields"
+        },
+        {
+          "id": "pos_demo_2",
+          "symbol": "EURUSD",
+          "side": "SHORT",
+          "entryPrice": 1.062,
+          "stopLoss": 1.067,
+          "takeProfit": 1.051,
+          "lotSize": 0.5,
+          "status": "CLOSED",
+          "closePrice": 1.0525,
+          "openedAt": "2026-12-14T13:17:32.956Z",
+          "closedAt": "2026-12-16T13:17:32.956Z",
+          "notes": "DXY impulse rejection at weekly supply zone"
+        }
+      ],
+      "alerts": [
+        {
+          "id": "alert_demo_1",
+          "type": "PRICE",
+          "symbol": "XAUUSD",
+          "condition": "ABOVE",
+          "targetValue": 2700,
+          "message": "XAUUSD crossed institutional psychological $2,700 level",
+          "channels": [
+            "web",
+            "browser"
+          ],
+          "active": true,
+          "triggered": false,
+          "createdAt": "2026-12-19T13:17:32.956Z"
+        }
+      ],
+      "notifications": [
+        {
+          "id": "notif_welcome",
+          "title": "Surya Baffet Terminal Ready",
+          "body": "Live market adapters, Macro Radar RSS feeds, Economic Calendar (WIB), and Surya AI are connected.",
+          "severity": "info",
+          "createdAt": "2026-12-19T13:17:32.956Z",
+          "read": false
+        }
+      ],
+      "chatThreads": [
+        {
+          "id": "thread_default",
+          "title": "Gold & USD Macro Outlook",
+          "messages": [],
+          "updatedAt": "2026-12-19T13:17:32.956Z"
+        }
+      ],
+      "aiDailyUsage": {
+        "date": "2026-12-19",
+        "count": 0
+      },
+      "notificationSettings": {
+        "browserEnabled": true,
+        "emailEnabled": false,
+        "emailAddress": "",
+        "telegramEnabled": false,
+        "telegramChatId": ""
+      },
+      "mt5Config": {
+        "enabled": true,
+        "mt5Login": "55443322",
+        "secretHash": "cf3db15595c442803f0d426b154f7f78adbb36115f201adccc54265726b61b2ffa617950d132e9823ede0863b911d2d60816f26e3aa8fbce4705987c3d852caf",
+        "secretSalt": "24c2abe78e8871fc65b24be094195e65",
+        "keyHint": "••••Key9",
+        "symbolSuffix": "",
+        "magicNumber": 202605,
+        "slippagePoints": 30,
+        "executionMode": "BRIDGE_EA",
+        "updatedAt": "2026-12-18T00:00:00.000Z"
+      },
+      "mt5Telemetry": {
+        "connected": true,
+        "lastHeartbeatAt": "2026-12-19T13:17:33.080Z",
+        "metaApiConfigured": false,
+        "brokerServer": "Test-Server",
+        "balance": 10000,
+        "equity": 10000,
+        "positions": []
+      },
+      "mt5Orders": [
+        {
+          "id": "mt5o_pending_auth",
+          "positionId": "pos_auth_1",
+          "mt5Login": "55443322",
+          "action": "OPEN",
+          "symbol": "XAUUSD",
+          "side": "LONG",
+          "lotSize": 0.1,
+          "entryPrice": 2650,
+          "stopLoss": 2640,
+          "takeProfit": 2670,
+          "status": "SENT",
+          "createdAt": "2026-12-19T00:00:00.000Z",
+          "updatedAt": "2026-12-19T13:17:33.080Z",
+          "timestamps": {
+            "mt5ReceivedAt": "2026-12-19T13:17:33.080Z"
+          },
+          "latency": {},
+          "brokerMessage": "Dikirim ke terminal MT5..."
+        },
+        {
+          "id": "mt5o_sent_stale",
+          "positionId": "pos_stale_1",
+          "mt5Login": "55443322",
+          "action": "OPEN",
+          "symbol": "BTCUSD",
+          "side": "LONG",
+          "lotSize": 0.01,
+          "entryPrice": 95000,
+          "stopLoss": 94000,
+          "takeProfit": 97000,
+          "status": "FAILED",
+          "timestamps": {
+            "mt5ReceivedAt": "2026-12-19T13:17:12.959Z"
+          },
+          "createdAt": "2026-12-18T00:00:00.000Z",
+          "updatedAt": "2026-12-19T13:17:33.080Z",
+          "brokerMessage": "Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang)."
+        }
+      ]
     }
   },
-  "mt5BrowserActiveAt": 1797681624200
+  "mt5BrowserActiveAt": 1797686253077
 }

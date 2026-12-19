@@ -669,3 +669,101 @@ test('KV saveStoreToCloudKv merges remote PENDING orders instead of overwriting 
     await new Promise<void>((resolve) => kvServer.close(() => resolve()));
   }
 });
+
+test('MT5 refresh=1 endpoint responds cleanly and stale SENT orders expire to FAILED after 15s during poll', async () => {
+  const { getWorkspace, findWorkspaceByMt5Credentials, hashPassword } = await import('../../server/store');
+  const app = createApiApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const creds = hashPassword('RouteTestKey9');
+    const authUid = `uid_route_test_${Date.now()}`;
+    const guestWs = getWorkspace('guest');
+    const authWs = getWorkspace(authUid);
+    const oldTime = '2026-12-18T00:00:00.000Z';
+    const newTime = '2026-12-19T00:00:00.000Z';
+
+    guestWs.mt5Config = {
+      enabled: true,
+      mt5Login: '55443322',
+      secretHash: creds.hash,
+      secretSalt: creds.salt,
+      keyHint: '••••Key9',
+      symbolSuffix: '',
+      magicNumber: 202605,
+      slippagePoints: 30,
+      executionMode: 'BRIDGE_EA',
+      updatedAt: newTime,
+    };
+    authWs.mt5Config = {
+      ...guestWs.mt5Config,
+      updatedAt: oldTime,
+    };
+    authWs.mt5Orders = [
+      {
+        id: 'mt5o_pending_auth',
+        positionId: 'pos_auth_1',
+        mt5Login: '55443322',
+        action: 'OPEN',
+        symbol: 'XAUUSD',
+        side: 'LONG',
+        lotSize: 0.1,
+        entryPrice: 2650,
+        stopLoss: 2640,
+        takeProfit: 2670,
+        status: 'PENDING',
+        createdAt: newTime,
+        updatedAt: newTime,
+      },
+      {
+        id: 'mt5o_sent_stale',
+        positionId: 'pos_stale_1',
+        mt5Login: '55443322',
+        action: 'OPEN',
+        symbol: 'BTCUSD',
+        side: 'LONG',
+        lotSize: 0.01,
+        entryPrice: 95000,
+        stopLoss: 94000,
+        takeProfit: 97000,
+        status: 'SENT',
+        timestamps: { mt5ReceivedAt: new Date(Date.now() - 20_000).toISOString() },
+        createdAt: oldTime,
+        updatedAt: oldTime,
+      },
+    ];
+
+    const picked = findWorkspaceByMt5Credentials('55443322', 'RouteTestKey9');
+    assert.equal(picked?.uid, authUid);
+
+    const refreshRes = await fetch(`${baseUrl}/api/mt5/config?refresh=1`);
+    assert.equal(refreshRes.status, 200);
+
+    const pollRes = await fetch(`${baseUrl}/api/mt5/bridge/poll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MT5-Login': '55443322',
+        'X-MT5-Key': 'RouteTestKey9',
+      },
+      body: JSON.stringify({ brokerServer: 'Test-Server', equity: 10000, balance: 10000, positions: [] }),
+    });
+    assert.equal(pollRes.status, 200);
+    const pollJson = (await pollRes.json()) as { hasOrder: boolean; id: string };
+    assert.equal(pollJson.hasOrder, true);
+    assert.equal(pollJson.id, 'mt5o_pending_auth');
+
+    const staleAfter = authWs.mt5Orders.find((o) => o.id === 'mt5o_sent_stale');
+    assert.equal(staleAfter?.status, 'FAILED');
+    assert.match(staleAfter?.brokerMessage || '', /15 detik/i);
+
+    guestWs.mt5Config.enabled = false;
+    authWs.mt5Config.enabled = false;
+    authWs.mt5Orders = [];
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

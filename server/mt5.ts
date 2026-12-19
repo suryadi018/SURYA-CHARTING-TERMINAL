@@ -331,7 +331,7 @@ bool PostJson(const string path, const string payload, string &responseText)
    if(bytes > 0) ArrayResize(post, bytes - 1);
 
    ResetLastError();
-   int status = WebRequest("POST", url, headers, 3000, post, result, resHeaders);
+   int status = WebRequest("POST", url, headers, 5000, post, result, resHeaders);
    if(status < 200 || status >= 300)
    {
       int err = GetLastError();

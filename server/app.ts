@@ -848,7 +848,8 @@ export function createApiApp(): express.Express {
       req.method === 'DELETE' ||
       req.path === '/orders' ||
       req.path === '/restore' ||
-      req.path === '/bridge/ack';
+      req.path === '/bridge/ack' ||
+      req.query.refresh === '1';
     await syncStoreFromCloudKv({
       force: forceSync,
       minIntervalMs: req.path === '/bridge/poll' ? 150 : undefined,
@@ -1231,12 +1232,14 @@ export function createApiApp(): express.Express {
     const nowIso = new Date().toISOString();
     const { hasMetrics, metricsChanged } = applyMt5TelemetryPayload(match.workspace, b, nowIso);
 
-    // Auto-reconcile any SENT (or duplicate PENDING OPEN) order whose SBT tag already exists in MT5 live positions
+    // Auto-reconcile any SENT (or duplicate PENDING OPEN) order whose SBT tag already exists in MT5 live positions,
+    // and clearly fail SENT orders that received no broker ack after 15s of continued EA polling.
     let reconciled = false;
+    const nowMs = Date.parse(nowIso);
     const livePositions = match.workspace.mt5Telemetry.positions || [];
-    if (livePositions.length > 0) {
-      for (const ord of match.workspace.mt5Orders) {
-        if (ord.action !== 'OPEN' || (ord.status !== 'SENT' && ord.status !== 'PENDING')) continue;
+    for (const ord of match.workspace.mt5Orders) {
+      if (ord.status !== 'SENT' && ord.status !== 'PENDING') continue;
+      if (ord.action === 'OPEN' && livePositions.length > 0) {
         const fullTag = `SBT:${ord.positionId}`;
         const truncTag = fullTag.slice(0, 31);
         const liveMatch = livePositions.find(
@@ -1253,6 +1256,17 @@ export function createApiApp(): express.Express {
             brokerConfirmedAt: nowIso,
           };
           ord.latency = computeOrderLatency(ord.timestamps);
+          ord.updatedAt = nowIso;
+          reconciled = true;
+          continue;
+        }
+      }
+      if (ord.status === 'SENT') {
+        const sentAtMs = Date.parse(ord.timestamps?.mt5ReceivedAt || ord.updatedAt || '');
+        if (Number.isFinite(sentAtMs) && nowMs - sentAtMs > 15_000) {
+          ord.status = 'FAILED';
+          ord.brokerMessage =
+            'Order tidak terkonfirmasi oleh MT5 dalam 15 detik (cek tab Experts/Journal MT5 & tombol Algo Trading, lalu tekan Kirim Ulang).';
           ord.updatedAt = nowIso;
           reconciled = true;
         }
