@@ -20,7 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import { reorderDrawingZOrder } from '../lib/drawingUtils';
-import { calculatePortfolioSummary } from '../lib/analytics';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../lib/indicators';
 import { getInstrument, INSTRUMENTS } from '../lib/instruments';
 import { buildPanesForGrid, useTerminal } from '../context/TerminalContext';
@@ -67,20 +66,14 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
     alerts,
     saveAlerts,
     quotes,
-    positions,
-    mt5Config,
     mt5Telemetry,
     pushNotification,
   } = useTerminal();
 
-  const portfolioSummary = calculatePortfolioSummary(positions, quotes, 100000);
-  const portfolioEquity = 100000 + portfolioSummary.netPnL;
-  const useMt5Eq = Boolean(
-    mt5Config.enabled && mt5Config.hasKey && mt5Telemetry.connected && mt5Telemetry.equity !== undefined
-  );
-  const liveEquityVal = useMt5Eq ? (mt5Telemetry.equity as number) : portfolioEquity;
-  const liveEquityFloat = useMt5Eq ? mt5Telemetry.floatingProfit : portfolioSummary.totalUnrealizedPnL;
-  const liveEquityCurr = useMt5Eq ? mt5Telemetry.currency || '$' : '$';
+  const hasMt5Equity = mt5Telemetry.equity !== undefined && Number.isFinite(mt5Telemetry.equity);
+  const liveEquityVal = hasMt5Equity ? (mt5Telemetry.equity as number) : null;
+  const liveEquityFloat = mt5Telemetry.floatingProfit;
+  const liveEquityCurr = mt5Telemetry.currency || '$';
 
   const [selectedPaneIdx, setSelectedPaneIdx] = useState(0);
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
@@ -520,24 +513,24 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
         </div>
       )}
 
-      {/* Top Management Bar (keeps Pair selector, Tools & Live Equity large & clear even in fullscreen) */}
+      {/* Top Management Bar (balanced compact sizing so chart stays wide & clean while keeping controls readable) */}
       {!(fullscreen && zenMode) && (
         <div
-          className={`shrink-0 flex items-center justify-between gap-2 bg-[#0A0E17] border-slate-800/90 ${
+          className={`shrink-0 flex items-center justify-between gap-1.5 bg-[#0A0E17] border-slate-800/90 ${
             isEnlarged
-              ? 'px-3 py-1.5 border-b rounded-none overflow-x-auto no-scrollbar min-h-[46px]'
-              : 'flex-wrap border rounded-lg px-2.5 sm:px-3.5 py-2'
+              ? 'px-2.5 py-1 border-b rounded-none overflow-x-auto no-scrollbar min-h-[36px]'
+              : 'flex-wrap border rounded-lg px-2 sm:px-2.5 py-1.5'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
             {/* Active Pane Symbol Quick Switcher grouped by Asset Class */}
-            <label className="text-xs sm:text-sm text-slate-300 flex items-center gap-2 min-w-0">
-              <span className="shrink-0 hidden lg:inline font-semibold text-slate-400">Pair</span>
+            <label className="text-xs text-slate-300 flex items-center gap-1.5 min-w-0">
+              {!isEnlarged && <span className="shrink-0 hidden lg:inline font-medium text-slate-400">Pair</span>}
               <select
                 aria-label="Select chart instrument"
                 value={activePane.symbol}
                 onChange={(e) => updatePane(selectedPaneIdx, { symbol: e.target.value })}
-                className="w-40 sm:w-auto min-w-[165px] sm:min-w-[225px] max-w-[270px] text-xs sm:text-sm px-3 py-1.5 truncate bg-[#131B2B] border border-slate-600 text-slate-100 font-mono font-bold rounded-md focus:outline-none focus:border-amber-500 shadow-sm cursor-pointer"
+                className="w-32 sm:w-auto min-w-[140px] sm:min-w-[175px] max-w-[215px] text-[11px] sm:text-xs px-2 py-1 truncate bg-[#131B2B] border border-slate-700 text-slate-100 font-mono font-semibold rounded focus:outline-none focus:border-amber-500 cursor-pointer"
               >
                 {(
                   [
@@ -564,14 +557,14 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
             <button
               type="button"
               onClick={() => setMobileRailOpen((o) => !o)}
-              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border shrink-0 ${
+              className={`md:hidden inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border shrink-0 ${
                 mobileRailOpen
                   ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300'
-                  : 'bg-[#131B2B] border-slate-600 text-slate-100'
+                  : 'bg-[#131B2B] border-slate-700 text-slate-100'
               }`}
               title="Toggle Drawing Tools"
             >
-              <PenTool className="w-4 h-4" />
+              <PenTool className="w-3.5 h-3.5" />
               <span>Tools</span>
             </button>
 
@@ -581,14 +574,14 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
                 type="button"
                 aria-label={showDrawingRail ? 'Hide drawing tools rail' : 'Show drawing tools rail'}
                 onClick={() => setShowDrawingRail((v) => !v)}
-                className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md border shrink-0 transition-colors ${
+                className={`hidden md:inline-flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs font-medium rounded border shrink-0 transition-colors ${
                   showDrawingRail
-                    ? 'bg-[#2962FF]/20 border-[#2962FF]/60 text-blue-300'
-                    : 'bg-[#131B2B] border-slate-600 text-slate-300 hover:text-slate-100'
+                    ? 'bg-[#2962FF]/20 border-[#2962FF]/50 text-blue-300'
+                    : 'bg-[#131B2B] border-slate-700 text-slate-300 hover:text-slate-100'
                 }`}
                 title={showDrawingRail ? 'Sembunyikan Toolbar Gambar' : 'Tampilkan Toolbar Gambar'}
               >
-                <PenTool className="w-4 h-4" />
+                <PenTool className="w-3.5 h-3.5" />
                 <span>{showDrawingRail ? 'Tools' : 'Show Tools'}</span>
               </button>
             )}
@@ -673,22 +666,41 @@ export function ChartTerminal({ appExpanded = false, onSwitchFeatureFromExpand }
             {fullscreen && (
               <div
                 data-testid="chart-fullscreen-live-equity"
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/50 text-xs sm:text-sm font-mono font-bold tabular-nums text-emerald-300 whitespace-nowrap"
-                title={useMt5Eq ? 'MT5 Live Equity Real-Time' : 'Portfolio Live Equity Real-Time'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] sm:text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
+                  mt5Telemetry.connected && hasMt5Equity
+                    ? 'bg-emerald-500/12 border-emerald-500/45 text-emerald-300'
+                    : 'bg-[#131B2B] border-slate-700 text-slate-300'
+                }`}
+                title={
+                  hasMt5Equity
+                    ? mt5Telemetry.connected
+                      ? 'MT5 Live Equity Real-Time'
+                      : 'Menampilkan equity MT5 terakhir (menunggu koneksi MT5)'
+                    : 'Belum terhubung ke MT5'
+                }
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="text-[10px] sm:text-xs font-semibold uppercase text-emerald-400">
-                  {useMt5Eq ? 'MT5 Eq' : 'Equity'}
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    mt5Telemetry.connected && hasMt5Equity
+                      ? 'bg-emerald-400 animate-pulse'
+                      : hasMt5Equity
+                      ? 'bg-amber-400'
+                      : 'bg-slate-500'
+                  }`}
+                />
+                <span className="text-[10px] font-semibold uppercase text-slate-400">
+                  MT5 Eq
                 </span>
-                <span className="text-slate-100">
-                  {liveEquityCurr}{' '}
-                  {liveEquityVal.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                <span className={hasMt5Equity ? 'text-slate-100' : 'text-slate-400'}>
+                  {liveEquityVal !== null
+                    ? `${liveEquityCurr} ${liveEquityVal.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}`
+                    : 'Offline'}
                 </span>
-                {liveEquityFloat !== undefined && (
-                  <span className={`hidden lg:inline text-xs ${liveEquityFloat >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {hasMt5Equity && liveEquityFloat !== undefined && (
+                  <span className={`hidden lg:inline text-[11px] ${liveEquityFloat >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                     ({liveEquityFloat >= 0 ? '+' : '-'}
                     {Math.abs(liveEquityFloat).toLocaleString(undefined, {
                       minimumFractionDigits: 2,

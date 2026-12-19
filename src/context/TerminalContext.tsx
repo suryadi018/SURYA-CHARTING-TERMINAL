@@ -1377,7 +1377,12 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   const hasPendingMt5Orders = mt5Orders.some((o) => o.status === 'PENDING' || o.status === 'SENT');
   const shouldLivePollMt5 = Boolean(
-    nav === 'mt5' || hasPendingMt5Orders || (mt5Config.enabled && mt5Config.hasKey)
+    nav === 'mt5' ||
+      hasPendingMt5Orders ||
+      (mt5Config.enabled && mt5Config.hasKey) ||
+      mt5Config.hasKey ||
+      mt5Config.mt5Login ||
+      mt5Telemetry.equity !== undefined
   );
   useEffect(() => {
     if (!shouldLivePollMt5) return;
@@ -1385,7 +1390,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refreshMt5Status();
     };
-    const t = setInterval(tick, 750);
+    const t = setInterval(tick, 500);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void refreshMt5Status();

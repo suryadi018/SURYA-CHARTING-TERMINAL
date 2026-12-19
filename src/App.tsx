@@ -20,7 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import { TerminalProvider, useTerminal } from './context/TerminalContext';
-import { calculatePortfolioSummary } from './lib/analytics';
 import type { NavSection } from './types/terminal';
 import { SbtLogo } from './components/SbtLogo';
 import { OverviewView } from './components/OverviewView';
@@ -84,18 +83,14 @@ function TerminalShell() {
     notifications,
     mt5Config,
     mt5Telemetry,
-    positions,
-    quotes,
     errorBanner,
     clearErrorBanner,
   } = useTerminal();
 
-  const portfolioSummary = calculatePortfolioSummary(positions, quotes, 100000);
-  const portfolioEquity = 100000 + portfolioSummary.netPnL;
-  const useMt5Eq = Boolean(mt5Config.enabled && mt5Config.hasKey && mt5Telemetry.connected && mt5Telemetry.equity !== undefined);
-  const headerEquityValue = useMt5Eq ? (mt5Telemetry.equity as number) : portfolioEquity;
-  const headerEquityFloat = useMt5Eq ? mt5Telemetry.floatingProfit : portfolioSummary.totalUnrealizedPnL;
-  const headerEquityCurrency = useMt5Eq ? (mt5Telemetry.currency || '$') : '$';
+  const hasMt5Equity = mt5Telemetry.equity !== undefined && Number.isFinite(mt5Telemetry.equity);
+  const headerEquityValue = hasMt5Equity ? (mt5Telemetry.equity as number) : null;
+  const headerEquityFloat = mt5Telemetry.floatingProfit;
+  const headerEquityCurrency = mt5Telemetry.currency || '$';
 
   const [collapsed, setCollapsed] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1280 : false
@@ -270,12 +265,12 @@ function TerminalShell() {
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Clean 3-Zone Institutional Header */}
         <header
-          className={`safe-pt px-2.5 sm:px-4 border-b border-slate-800/80 bg-[#0A0F1A] shrink-0 ${
+          className={`safe-pt px-2.5 sm:px-3.5 border-b border-slate-800/80 bg-[#0A0F1A] shrink-0 ${
             appExpanded
               ? isChartView
-                ? 'min-h-[2.75rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-3'
-                : 'min-h-[3rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4'
-              : 'h-13 sm:h-14 flex items-center justify-between gap-2 sm:gap-4'
+                ? 'min-h-[2.35rem] py-0.5 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-3'
+                : 'min-h-[2.75rem] py-1 flex items-center justify-between sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4'
+              : 'h-11 sm:h-12 flex items-center justify-between gap-2 sm:gap-3'
           }`}
         >
           <div className={appExpanded ? 'hidden sm:flex items-center gap-2 min-w-0' : 'flex items-center gap-2 min-w-0'}>
@@ -284,7 +279,7 @@ function TerminalShell() {
                 type="button"
                 aria-label="Open navigation menu"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden p-2 rounded bg-[#131B2B] text-slate-300 min-h-[36px] min-w-[36px] flex items-center justify-center"
+                className="md:hidden p-1.5 rounded bg-[#131B2B] text-slate-300 min-h-[34px] min-w-[34px] flex items-center justify-center"
               >
                 <Menu className="w-4 h-4" />
               </button>
@@ -299,30 +294,49 @@ function TerminalShell() {
               data-testid="fullscreen-center-brand"
               className="sm:justify-self-center flex items-center justify-start sm:justify-center min-w-0"
             >
-              <SbtLogo centered />
+              <SbtLogo centered compact={isChartView} />
             </div>
           )}
 
-          <div className={`flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0 ${appExpanded ? 'sm:justify-self-end' : ''}`}>
+          <div className={`flex items-center gap-1.5 sm:gap-2 text-xs shrink-0 ${appExpanded ? 'sm:justify-self-end' : ''}`}>
             <button
               type="button"
-              onClick={() => setNav('portfolio')}
-              title={useMt5Eq ? 'Klik untuk lihat posisi & equity live MT5' : 'Klik untuk lihat Equity & Portfolio real-time'}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/50 text-xs sm:text-sm font-mono font-bold tabular-nums text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap shadow-sm"
+              onClick={() => setNav(hasMt5Equity || mt5Active ? 'portfolio' : 'mt5')}
+              title={
+                hasMt5Equity
+                  ? mt5Telemetry.connected
+                    ? 'Equity real-time langsung dari MT5'
+                    : 'Menunggu heartbeat MT5 terbaru (menampilkan equity MT5 terakhir)'
+                  : 'Hubungkan MT5 Auto-Sync untuk menampilkan equity real-time'
+              }
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border text-[11px] sm:text-xs font-mono font-semibold tabular-nums whitespace-nowrap transition-colors ${
+                mt5Telemetry.connected && hasMt5Equity
+                  ? 'bg-emerald-500/12 border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'bg-[#131B2B] border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wide text-emerald-400">
-                {useMt5Eq ? 'MT5 Eq' : 'Equity'}
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  mt5Telemetry.connected && hasMt5Equity
+                    ? 'bg-emerald-400 animate-pulse'
+                    : hasMt5Equity
+                    ? 'bg-amber-400'
+                    : 'bg-slate-500'
+                }`}
+              />
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                MT5 Eq
               </span>
-              <span className="text-slate-100">
-                {headerEquityCurrency}{' '}
-                {headerEquityValue.toLocaleString(undefined, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+              <span className={hasMt5Equity ? 'text-slate-100' : 'text-slate-400'}>
+                {headerEquityValue !== null
+                  ? `${headerEquityCurrency} ${headerEquityValue.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`
+                  : 'Offline'}
               </span>
-              {headerEquityFloat !== undefined && (
-                <span className={`hidden md:inline text-xs ${headerEquityFloat >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {hasMt5Equity && headerEquityFloat !== undefined && (
+                <span className={`hidden md:inline text-[11px] ${headerEquityFloat >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   ({headerEquityFloat >= 0 ? '+' : '-'}
                   {Math.abs(headerEquityFloat).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
