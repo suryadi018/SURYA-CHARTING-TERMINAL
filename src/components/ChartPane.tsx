@@ -629,8 +629,8 @@ export function ChartPane({
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle },
-        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
+        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -638,7 +638,7 @@ export function ChartPane({
         horzLine: { color: chartAppearance.crosshairColor, style: LineStyle.Dashed, labelBackgroundColor: '#1E293B' },
       },
       rightPriceScale: {
-        borderColor: '#1E293B',
+        borderColor: minimalChrome ? 'transparent' : '#1E293B',
         scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
         textColor: chartAppearance.textColor,
       },
@@ -654,7 +654,7 @@ export function ChartPane({
         pinch: true,
       },
       timeScale: {
-        borderColor: '#1E293B',
+        borderColor: minimalChrome ? 'transparent' : '#1E293B',
         timeVisible: true,
         secondsVisible: ['1s', '5s', '15s', '30s'].includes(pane.timeframe),
         rightOffset: minimalChrome ? 6 : 8,
@@ -1102,10 +1102,31 @@ export function ChartPane({
   }, [initialChartBars, pane.chartType, pane.indicators, pane.timeframe, inst.decimals, oscillatorIndicators.length]);
 
   useEffect(() => {
-    chartRef.current?.priceScale('right').applyOptions({
-      scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
+    const gridLineStyle = toLwLineStyle(chartAppearance.gridStyle);
+    const borderCol = minimalChrome ? 'transparent' : '#1E293B';
+    chartRef.current?.applyOptions({
+      grid: {
+        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+      },
+      rightPriceScale: {
+        borderColor: borderCol,
+        scaleMargins: minimalChrome ? { top: 0.06, bottom: 0.06 } : { top: 0.1, bottom: 0.12 },
+      },
+      timeScale: {
+        borderColor: borderCol,
+        rightOffset: minimalChrome ? 6 : 8,
+      },
     });
-  }, [minimalChrome]);
+    oscChartRef.current?.applyOptions({
+      grid: {
+        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+      },
+      rightPriceScale: { borderColor: borderCol },
+      timeScale: { borderColor: borderCol, rightOffset: minimalChrome ? 6 : 8 },
+    });
+  }, [minimalChrome, chartAppearance.gridColor, chartAppearance.gridStyle]);
 
   // 2b. Attach / Update Compare Symbol Overlay Series without tearing down main chart
   useEffect(() => {
@@ -1169,8 +1190,8 @@ export function ChartPane({
         textColor: chartAppearance.textColor,
       },
       grid: {
-        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle },
-        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
+        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
       },
       crosshair: {
         vertLine: { color: chartAppearance.crosshairColor },
@@ -1209,7 +1230,7 @@ export function ChartPane({
         lineColor: chartAppearance.upColor,
       });
     }
-  }, [chartAppearance, pane.chartType]);
+  }, [chartAppearance, pane.chartType, minimalChrome]);
 
   // Apply %, log, auto scale mode toggles cleanly
   useEffect(() => {
@@ -1499,10 +1520,13 @@ export function ChartPane({
         fontSize: 10,
       },
       grid: {
-        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle },
-        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle },
+        vertLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
+        horzLines: { color: chartAppearance.gridColor, style: gridLineStyle, visible: !minimalChrome },
       },
-      rightPriceScale: { borderColor: '#1E293B', textColor: chartAppearance.textColor },
+      rightPriceScale: {
+        borderColor: minimalChrome ? 'transparent' : '#1E293B',
+        textColor: chartAppearance.textColor,
+      },
       handleScroll: {
         mouseWheel: true,
         pressedMouseMove: true,
@@ -1515,7 +1539,7 @@ export function ChartPane({
         pinch: true,
       },
       timeScale: {
-        borderColor: '#1E293B',
+        borderColor: minimalChrome ? 'transparent' : '#1E293B',
         timeVisible: true,
         rightOffset: minimalChrome ? 6 : 8,
         minBarSpacing: 0.08,
@@ -3071,7 +3095,7 @@ export function ChartPane({
             pane.compareSymbol ? 'left-16' : 'left-2 sm:left-3'
           }`}
         >
-          {latestBar && (
+          {latestBar && !minimalChrome && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums bg-black/55 rounded w-fit text-[10px] sm:text-[11px] px-2 py-0.5">
               <span className="font-bold text-slate-100">{pane.symbol} · {pane.timeframe}</span>
               <span className="hidden sm:inline text-slate-400">O <strong className="text-slate-200">{latestBar.open.toFixed(inst.decimals)}</strong></span>
@@ -3106,7 +3130,7 @@ export function ChartPane({
           {/* TradingView Interactive Bid / Spread / Ask Quick Entry Buttons */}
           {!compact && displayPrice > 0 && (
             <div
-              className="pointer-events-auto inline-flex items-center gap-1 text-[11px] sm:text-xs font-mono tabular-nums w-fit"
+              className="pointer-events-auto inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono tabular-nums w-fit"
               onMouseDown={(e) => e.stopPropagation()}
             >
               <button
@@ -3119,12 +3143,22 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open SELL (SHORT) & Atur SL/TP"
-                className="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded border border-rose-500/80 bg-rose-950/80 hover:bg-rose-600 text-rose-100 hover:text-white font-semibold shadow-sm transition-colors cursor-pointer"
+                className={
+                  minimalChrome
+                    ? 'flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#9F1D35] hover:bg-rose-600 text-white font-semibold shadow-sm transition-colors cursor-pointer'
+                    : 'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded border border-rose-500/80 bg-rose-950/80 hover:bg-rose-600 text-rose-100 hover:text-white font-semibold shadow-sm transition-colors cursor-pointer'
+                }
               >
                 <span>{bidPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}</span>
-                <span className="text-[9px] sm:text-[10px] font-bold text-rose-300">SELL</span>
+                <span className={`text-[9px] sm:text-[10px] font-bold ${minimalChrome ? 'text-rose-200' : 'text-rose-300'}`}>SELL</span>
               </button>
-              <span className="px-1.5 py-0.5 rounded bg-slate-900/75 text-slate-300 text-[10px] font-medium">
+              <span
+                className={
+                  minimalChrome
+                    ? 'px-1 py-0.5 text-slate-300 text-[10px] font-medium'
+                    : 'px-1.5 py-0.5 rounded bg-slate-900/75 text-slate-300 text-[10px] font-medium'
+                }
+              >
                 {spreadPips.toFixed(inst.decimals)}
               </span>
               <button
@@ -3137,10 +3171,14 @@ export function ChartPane({
                   })
                 }
                 title="Klik untuk Open BUY (LONG) & Atur SL/TP"
-                className="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded border border-emerald-500/80 bg-emerald-950/80 hover:bg-emerald-600 text-emerald-100 hover:text-white font-semibold shadow-sm transition-colors cursor-pointer"
+                className={
+                  minimalChrome
+                    ? 'flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#1E40AF] hover:bg-blue-600 text-white font-semibold shadow-sm transition-colors cursor-pointer'
+                    : 'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded border border-emerald-500/80 bg-emerald-950/80 hover:bg-emerald-600 text-emerald-100 hover:text-white font-semibold shadow-sm transition-colors cursor-pointer'
+                }
               >
                 <span>{askPrice.toLocaleString('en-US', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })}</span>
-                <span className="text-[9px] sm:text-[10px] font-bold text-emerald-300">BUY</span>
+                <span className={`text-[9px] sm:text-[10px] font-bold ${minimalChrome ? 'text-blue-200' : 'text-emerald-300'}`}>BUY</span>
               </button>
             </div>
           )}
@@ -3181,7 +3219,11 @@ export function ChartPane({
                   {pane.indicators.map((ind) => (
                     <div
                       key={ind.instanceId}
-                      className={`inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono px-2 py-0.5 rounded bg-black/70 border border-slate-800/80 ${
+                      className={`inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono px-2.5 py-1 rounded ${
+                        minimalChrome
+                          ? 'bg-[#0F172A]/85 border border-slate-700/60'
+                          : 'bg-black/70 border border-slate-800/80'
+                      } ${
                         ind.visible ? 'text-slate-100' : 'text-slate-500 opacity-60'
                       }`}
                     >
@@ -3238,7 +3280,7 @@ export function ChartPane({
         </div>
 
         {/* TradingView Dual-Line Watermark (Symbol, Timeframe + Full Name) */}
-        {chartAppearance.watermarkVisible && (
+        {chartAppearance.watermarkVisible && !minimalChrome && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center opacity-[0.06] select-none text-center px-4">
             <span className="font-display text-4xl md:text-6xl font-bold tracking-wider text-slate-200">
               {pane.symbol}, {pane.timeframe}

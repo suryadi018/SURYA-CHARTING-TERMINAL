@@ -24,6 +24,7 @@ import {
 } from '../lib/firebaseSync';
 import { safeParseJson } from '../lib/safeJson';
 import { generateOrderRequestId } from '../lib/executionMetrics';
+import { formatMt5BrokerError } from '../lib/mt5Messages';
 import type {
   AppNotification,
   ChartAppearance,
@@ -1342,7 +1343,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             }
             if (o.status === 'FAILED') {
               setErrorBanner(
-                `Order MT5 Gagal (${o.action} ${o.symbol}): ${o.brokerMessage || 'Ditolak oleh terminal MT5.'}`
+                `Order MT5 Gagal (${o.action} ${o.symbol}): ${formatMt5BrokerError(o.brokerMessage)}`
               );
             }
             const notif: AppNotification = {
@@ -1351,7 +1352,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                 o.status === 'EXECUTED'
                   ? `MT5 Terbuka: ${o.action} ${o.symbol}`
                   : `MT5 Gagal: ${o.action} ${o.symbol}`,
-              body: o.mt5Ticket ? `Ticket #${o.mt5Ticket} · ${o.brokerMessage || ''}` : o.brokerMessage || '',
+              body: o.mt5Ticket
+                ? `Ticket #${o.mt5Ticket} · ${o.brokerMessage || ''}`
+                : o.status === 'FAILED'
+                  ? formatMt5BrokerError(o.brokerMessage)
+                  : o.brokerMessage || '',
               severity: o.status === 'EXECUTED' ? 'success' : 'critical',
               createdAt: new Date().toISOString(),
               read: false,
@@ -1536,7 +1541,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           return next;
         });
         if (order.status === 'FAILED') {
-          setErrorBanner(`Order MT5 Gagal (${order.action} ${order.symbol}): ${order.brokerMessage || 'Ditolak.'}`);
+          setErrorBanner(
+            `Order MT5 Gagal (${order.action} ${order.symbol}): ${formatMt5BrokerError(order.brokerMessage)}`
+          );
         }
 
         const uid = firebaseUidRef.current;

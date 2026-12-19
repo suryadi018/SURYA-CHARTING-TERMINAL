@@ -25,6 +25,7 @@ import {
   summarizeMt5Latencies,
 } from '../lib/executionMetrics';
 import { getInstrument } from '../lib/instruments';
+import { formatMt5BrokerError } from '../lib/mt5Messages';
 import { safeParseJson } from '../lib/safeJson';
 import { useTerminal } from '../context/TerminalContext';
 import type { Mt5LivePosition, Mt5OrderCommand } from '../types/terminal';
@@ -924,8 +925,8 @@ export function Mt5BridgeView() {
                   </div>
 
                   {ord.brokerMessage && (
-                    <div className="font-sans text-[11px] text-slate-400">
-                      {ord.brokerMessage}
+                    <div className={`font-sans text-[11px] ${ord.status === 'FAILED' ? 'text-rose-300' : 'text-slate-400'}`}>
+                      {ord.status === 'FAILED' ? formatMt5BrokerError(ord.brokerMessage) : ord.brokerMessage}
                       {lat.brokerFillMs !== undefined ? ` · Broker fill ${formatLatencyMs(lat.brokerFillMs)}` : ''}
                     </div>
                   )}
@@ -1008,8 +1009,17 @@ export function Mt5BridgeView() {
                       <td className="py-2.5 px-3 text-right text-amber-300">
                         {ord.mt5Ticket ? `#${ord.mt5Ticket}` : '—'}
                       </td>
-                      <td className="py-2.5 px-3 font-sans text-[11px] text-slate-400 max-w-[240px] truncate">
-                        {ord.brokerMessage || '—'}
+                      <td
+                        className={`py-2.5 px-3 font-sans text-[11px] max-w-[280px] ${
+                          ord.status === 'FAILED' ? 'text-rose-300' : 'text-slate-400 truncate'
+                        }`}
+                        title={ord.status === 'FAILED' ? formatMt5BrokerError(ord.brokerMessage) : ord.brokerMessage}
+                      >
+                        {ord.brokerMessage
+                          ? ord.status === 'FAILED'
+                            ? formatMt5BrokerError(ord.brokerMessage)
+                            : ord.brokerMessage
+                          : '—'}
                       </td>
                     </tr>
                   );

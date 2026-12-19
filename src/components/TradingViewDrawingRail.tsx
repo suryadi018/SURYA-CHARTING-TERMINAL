@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   ArrowUpRight,
@@ -189,6 +190,7 @@ export function TradingViewDrawingRail({
   compact = false,
 }: TradingViewDrawingRailProps) {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const [lastSelectedPerGroup, setLastSelectedPerGroup] = useState<Record<string, DrawingToolType>>({
     cursors: 'cursor',
     trendlines: 'trendline',
@@ -199,15 +201,52 @@ export function TradingViewDrawingRail({
     annotations: 'text',
   });
   const railRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const openSubmenuForElement = useCallback((groupId: string, anchorEl: HTMLElement | null) => {
+    if (!anchorEl) {
+      setOpenGroup(null);
+      setPopoverPos(null);
+      return;
+    }
+    const rect = anchorEl.getBoundingClientRect();
+    const estimatedMenuHeight = 360;
+    const clampedLeft = Math.min(rect.right + 6, Math.max(8, window.innerWidth - 312));
+    const clampedTop = Math.max(
+      8,
+      Math.min(rect.top, Math.max(8, window.innerHeight - Math.min(estimatedMenuHeight, window.innerHeight * 0.78) - 8))
+    );
+    setPopoverPos({ top: clampedTop, left: clampedLeft });
+    setOpenGroup(groupId);
+  }, []);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (railRef.current && !railRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (railRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+        return;
+      }
+      setOpenGroup(null);
+      setPopoverPos(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         setOpenGroup(null);
+        setPopoverPos(null);
       }
     };
+    const handleViewportChange = () => {
+      setOpenGroup(null);
+      setPopoverPos(null);
+    };
     window.addEventListener('mousedown', handleOutside);
-    return () => window.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+    };
   }, []);
 
   // Sync activeTool to its parent group icon
@@ -220,16 +259,23 @@ export function TradingViewDrawingRail({
     }
   }, [activeTool]);
 
-  const handleGroupClick = (grp: ToolGroup) => {
+  const handleGroupClick = (grp: ToolGroup, anchorEl: HTMLElement | null) => {
     const remembered = lastSelectedPerGroup[grp.groupId] || grp.items[0].id;
     const isGroupCurrentlyActive = grp.items.some((i) => i.id === activeTool);
     if (isGroupCurrentlyActive) {
-      setOpenGroup((prev) => (prev === grp.groupId ? null : grp.groupId));
+      if (openGroup === grp.groupId) {
+        setOpenGroup(null);
+        setPopoverPos(null);
+      } else {
+        openSubmenuForElement(grp.groupId, anchorEl);
+      }
     } else {
       onSelectTool(remembered);
-      setOpenGroup(null);
+      openSubmenuForElement(grp.groupId, anchorEl);
     }
   };
+
+  const activeOpenGroup = openGroup ? TOOL_GROUPS.find((g) => g.groupId === openGroup) || null : null;
 
   const railBtnClass = compact ? 'w-9 h-9' : 'w-10 h-9 sm:w-11 sm:h-10';
   const utilityBtnClass = compact ? 'w-9 h-9' : 'w-10 h-9 sm:w-11 sm:h-10';
@@ -238,7 +284,7 @@ export function TradingViewDrawingRail({
     <aside
       ref={railRef}
       aria-label="TradingView drawing tools"
-      className={`relative z-50 flex flex-col items-center bg-[#0A0D14] shrink-0 select-none overflow-y-auto no-scrollbar ${
+      className={`relative z-50 flex flex-col items-center bg-[#0A0D14] shrink-0 select-none overflow-y-auto no-scrollbar max-h-full ${
         compact ? 'gap-0.5 py-1.5 px-1' : 'gap-1 py-2 px-1.5'
       } ${
         edgeToEdge
@@ -258,9 +304,15 @@ export function TradingViewDrawingRail({
               <button
                 type="button"
                 aria-label={currentItem.label}
-                title={`${currentItem.label} (click arrow for more ${grp.label})`}
-                onClick={() => handleGroupClick(grp)}
-                className={`${railBtnClass} rounded flex items-center justify-center transition-colors ${
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                title={`${currentItem.label} (klik untuk memilih ${grp.label})`}
+                onClick={(e) => handleGroupClick(grp, e.currentTarget.parentElement)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openSubmenuForElement(grp.groupId, e.currentTarget.parentElement);
+                }}
+                className={`${railBtnClass} rounded flex items-center justify-center transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#2962FF]/20 text-[#2962FF] border border-[#2962FF]/50'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -269,82 +321,29 @@ export function TradingViewDrawingRail({
                 {currentItem.icon}
               </button>
 
-              {/* Tiny TradingView Submenu Flyout Arrow */}
+              {/* TradingView Submenu Flyout Arrow (kept inside rail bounds so never clipped) */}
               <button
                 type="button"
                 aria-label={`Open ${grp.label} menu`}
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setOpenGroup((prev) => (prev === grp.groupId ? null : grp.groupId));
+                  if (openGroup === grp.groupId) {
+                    setOpenGroup(null);
+                    setPopoverPos(null);
+                  } else {
+                    openSubmenuForElement(grp.groupId, e.currentTarget.parentElement);
+                  }
                 }}
-                className="absolute -right-1 bottom-0.5 w-4 h-4 flex items-center justify-center text-slate-400 hover:text-slate-100 opacity-90 hover:opacity-100"
+                className={`absolute right-0 bottom-0 z-10 w-4 h-4 rounded-tl rounded-br flex items-center justify-center transition-colors cursor-pointer ${
+                  isOpen
+                    ? 'bg-[#2962FF] text-white'
+                    : 'bg-[#0A0D14]/85 text-slate-400 hover:text-white hover:bg-slate-700'
+                }`}
               >
-                <ChevronRight className="w-3 h-3" />
+                <ChevronRight className="w-2.5 h-2.5" />
               </button>
-
-              {/* Nested TradingView Popover Drawer */}
-              {isOpen && (
-                <div
-                  role="menu"
-                  aria-label={grp.label}
-                  className="absolute left-12 top-0 z-50 w-76 bg-[#1E222D] border border-slate-700/90 rounded-md shadow-2xl py-2"
-                >
-                  <div className="px-3.5 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-slate-400 border-b border-slate-700/60 mb-1">
-                    {grp.label}
-                  </div>
-                  <div className="max-h-80 overflow-y-auto">
-                    {grp.items.map((item) => {
-                      const selected = activeTool === item.id;
-                      const isFav = favoriteTools.includes(item.id);
-                      return (
-                        <div
-                          key={item.id}
-                          className={`flex items-center justify-between pr-2 transition-colors ${
-                            selected ? 'bg-[#2962FF]/20' : 'hover:bg-[#2A2E39]'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setLastSelectedPerGroup((prev) => ({ ...prev, [grp.groupId]: item.id }));
-                              onSelectTool(item.id);
-                              setOpenGroup(null);
-                            }}
-                            className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3.5 py-2 text-xs sm:text-[13px] text-left ${
-                              selected ? 'text-[#60A5FA] font-semibold' : 'text-slate-200'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2.5 min-w-0">
-                              <span className="shrink-0 text-slate-300">{item.icon}</span>
-                              <span className="truncate">{item.label}</span>
-                            </span>
-                            {item.shortcut && (
-                              <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                                {item.shortcut}
-                              </span>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            title={isFav ? `Remove ${item.label} from Favorites` : `Add ${item.label} to Favorites`}
-                            aria-label={`${isFav ? 'Unstar' : 'Star'} ${item.label}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleFavorite(item.id);
-                            }}
-                            className={`p-1 rounded transition-colors shrink-0 ${
-                              isFav ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
-                            }`}
-                          >
-                            <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-400' : ''}`} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
             {(idx === 0 || idx === 4 || idx === 6) && (
               <div className={`w-5 h-px bg-slate-800 ${compact ? 'my-0.5' : 'my-1'}`} />
@@ -352,6 +351,77 @@ export function TradingViewDrawingRail({
           </React.Fragment>
         );
       })}
+
+      {/* Portaled TradingView Popover Drawer (never clipped by overflow-y-auto or parent overflow-hidden) */}
+      {activeOpenGroup &&
+        popoverPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="menu"
+            aria-label={activeOpenGroup.label}
+            style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
+            className="fixed z-[120] w-72 sm:w-76 max-w-[calc(100vw-56px)] bg-[#1E222D] border border-slate-700/90 rounded-md shadow-2xl py-2"
+          >
+            <div className="px-3.5 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-slate-400 border-b border-slate-700/60 mb-1">
+              {activeOpenGroup.label}
+            </div>
+            <div className="max-h-[70vh] overflow-y-auto">
+              {activeOpenGroup.items.map((item) => {
+                const selected = activeTool === item.id;
+                const isFav = favoriteTools.includes(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between pr-2 transition-colors ${
+                      selected ? 'bg-[#2962FF]/20' : 'hover:bg-[#2A2E39]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setLastSelectedPerGroup((prev) => ({ ...prev, [activeOpenGroup.groupId]: item.id }));
+                        onSelectTool(item.id);
+                        setOpenGroup(null);
+                        setPopoverPos(null);
+                      }}
+                      className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3.5 py-2 text-xs sm:text-[13px] text-left cursor-pointer ${
+                        selected ? 'text-[#60A5FA] font-semibold' : 'text-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="shrink-0 text-slate-300">{item.icon}</span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.shortcut && (
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          {item.shortcut}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      title={isFav ? `Remove ${item.label} from Favorites` : `Add ${item.label} to Favorites`}
+                      aria-label={`${isFav ? 'Unstar' : 'Star'} ${item.label}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(item.id);
+                      }}
+                      className={`p-1 rounded transition-colors shrink-0 cursor-pointer ${
+                        isFav ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-400' : ''}`} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Measure & Zoom */}
       <button

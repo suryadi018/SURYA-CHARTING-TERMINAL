@@ -20,6 +20,7 @@ import {
   sanitizeMt5BridgeForCloud,
   sanitizeMt5OrderForCloud,
 } from './cloudSyncUtils';
+import { formatMt5BrokerError } from './mt5Messages';
 import type { Mt5OrderCommand } from '../types/terminal';
 
 test('MT5 validation, masking, and symbol suffix helpers', () => {
@@ -56,16 +57,24 @@ test('generateMql5BridgeEa uses standalone OrderSend, WebRequest poll/ack, and n
   assert.match(code, /\/api\/mt5\/bridge\/poll/);
   assert.match(code, /\/api\/mt5\/bridge\/ack/);
   assert.match(code, /PostJson\("\/api\/mt5\/bridge\/poll",\s*BuildTelemetryJson\(\)/);
-  assert.match(code, /#property version\s+"1\.05"/);
+  assert.match(code, /#property version\s+"1\.06"/);
   assert.match(code, /NormalizeBrokerVolume/);
   assert.match(code, /GetLiveOrderPrice/);
   assert.match(code, /SymbolInfoTick/);
   assert.match(code, /SYMBOL_TRADE_STOPS_LEVEL/);
   assert.match(code, /SendOrderWithFillingRetry/);
+  assert.match(code, /WaitForTradeServerConnection/);
+  assert.match(code, /TERMINAL_CONNECTED/);
+  assert.match(code, /TRADE_RETCODE_CONNECTION/);
   assert.match(code, /TERMINAL_TRADE_ALLOWED/);
   assert.match(code, /OrderSend\(req,\s*res\)/);
   assert.match(code, /TRADE_ACTION_DEAL/);
   assert.match(code, /TRADE_ACTION_SLTP/);
+
+  const formatted10031 = formatMt5BrokerError('MT5 Retcode 10031 Request rejected due to absence of network connection');
+  assert.match(formatted10031, /10031/);
+  assert.match(formatted10031, /koneksi terminal mt5/i);
+  assert.equal(formatMt5BrokerError('MT5 Retcode 10009 Done'), 'MT5 Retcode 10009 Done');
 });
 
 test('mergeMt5OrdersUnion preserves concurrent orders from both instances without overwriting', () => {

@@ -3524,7 +3524,7 @@ function generateMql5BridgeEa(options) {
 //|         Surya Baffet Terminal <-> MetaTrader 5 Auto-Sync Bridge  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.05"
+#property version   "1.06"
 
 input string InpBridgeBaseUrl = "${baseUrl}";
 input string InpMt5Login      = "${login}";
@@ -3726,27 +3726,53 @@ bool IsTradeRetcodeSuccess(uint retcode)
    return (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL);
 }
 
+bool WaitForTradeServerConnection(int maxWaitSteps)
+{
+   if(TerminalInfoInteger(TERMINAL_CONNECTED)) return true;
+   for(int w = 0; w < maxWaitSteps; w++)
+   {
+      Sleep(350);
+      if(TerminalInfoInteger(TERMINAL_CONNECTED)) return true;
+   }
+   return (TerminalInfoInteger(TERMINAL_CONNECTED) != 0);
+}
+
 bool SendOrderWithFillingRetry(MqlTradeRequest &req, MqlTradeResult &res)
 {
    ENUM_ORDER_TYPE_FILLING primary = ResolveFillingMode(req.symbol);
    req.type_filling = primary;
-   ZeroMemory(res);
-   if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
-      return true;
 
-   if(res.retcode == 10030 || res.retcode == TRADE_RETCODE_INVALID_FILL)
+   for(int connTry = 0; connTry < 3; connTry++)
    {
-      ENUM_ORDER_TYPE_FILLING fallbacks[3] = { ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN };
-      for(int i = 0; i < 3; i++)
+      ZeroMemory(res);
+      if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+         return true;
+
+      if(res.retcode == 10030 || res.retcode == TRADE_RETCODE_INVALID_FILL)
       {
-         if(fallbacks[i] == primary) continue;
-         req.type_filling = fallbacks[i];
-         ZeroMemory(res);
-         if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
-            return true;
-         if(res.retcode != 10030 && res.retcode != TRADE_RETCODE_INVALID_FILL)
-            break;
+         ENUM_ORDER_TYPE_FILLING fallbacks[3] = { ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN };
+         for(int i = 0; i < 3; i++)
+         {
+            if(fallbacks[i] == primary) continue;
+            req.type_filling = fallbacks[i];
+            ZeroMemory(res);
+            if(OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode))
+               return true;
+            if(res.retcode != 10030 && res.retcode != TRADE_RETCODE_INVALID_FILL)
+               break;
+         }
+         req.type_filling = primary;
       }
+
+      // Safe retry ONLY for 10031 (TRADE_RETCODE_CONNECTION): server never received/accepted order
+      if((res.retcode == 10031 || res.retcode == TRADE_RETCODE_CONNECTION) && connTry < 2)
+      {
+         PrintFormat("[SBT Bridge] Retcode 10031 on %s \u2014 retry %d/2 after waiting for MT5 broker connection", req.symbol, connTry + 1);
+         WaitForTradeServerConnection(1);
+         Sleep(400);
+         continue;
+      }
+      break;
    }
    return false;
 }
@@ -3917,6 +3943,14 @@ void ExecuteSingleOrderJson(const string &orderJson)
       return;
    }
 
+   if(!WaitForTradeServerConnection(2))
+   {
+      string errMsg = "MT5 Retcode 10031 Request rejected due to absence of network connection (Terminal MT5 terputus dari server broker \u2014 cek koneksi kbps kanan bawah MT5 & internet/VPS).";
+      PrintFormat("[SBT Bridge] %s (%s %s)", errMsg, action, rawSym);
+      AckOrder(orderId, false, 0, 0.0, errMsg);
+      return;
+   }
+
    string sym = ResolveBrokerSymbol(rawSym);
    if(!SymbolSelect(sym, true))
    {
@@ -4008,6 +4042,10 @@ void ExecuteSingleOrderJson(const string &orderJson)
       if(dealTicket == 0 && sent) dealTicket = (res.order > 0 ? res.order : res.deal);
       double execPrice = res.price > 0 ? res.price : req.price;
       string msg = "MT5 Retcode " + IntegerToString(res.retcode) + (res.comment != "" ? (" " + res.comment) : "");
+      if(!sent && (res.retcode == 10031 || res.retcode == TRADE_RETCODE_CONNECTION))
+      {
+         msg += " (Koneksi terminal MT5 ke server broker terputus \u2014 cek internet/VPS & indikator koneksi kanan bawah MT5)";
+      }
       if(!sent)
       {
          PrintFormat("[SBT Bridge] OPEN %s %s FAILED: %s (vol=%.2f px=%.5f sl=%.5f tp=%.5f)", side, sym, msg, req.volume, req.price, req.sl, req.tp);
@@ -4041,8 +4079,25 @@ void ExecuteSingleOrderJson(const string &orderJson)
       req.tp       = tp > 0 ? NormalizeDouble(tp, posDigits) : 0.0;
       req.magic    = (ulong)InpMagicNumber;
 
-      bool ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+      bool ok = false;
+      for(int connTry = 0; connTry < 3; connTry++)
+      {
+         ZeroMemory(res);
+         ok = OrderSend(req, res) && IsTradeRetcodeSuccess(res.retcode);
+         if(ok) break;
+         if((res.retcode == 10031 || res.retcode == TRADE_RETCODE_CONNECTION) && connTry < 2)
+         {
+            WaitForTradeServerConnection(1);
+            Sleep(400);
+            continue;
+         }
+         break;
+      }
       string msg = ok ? "SL/TP modified in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
+      if(!ok && (res.retcode == 10031 || res.retcode == TRADE_RETCODE_CONNECTION))
+      {
+         msg += " (Koneksi terminal MT5 ke server broker terputus)";
+      }
       AckOrder(orderId, ok, posTicket, 0.0, msg);
       return;
    }
@@ -4077,6 +4132,10 @@ void ExecuteSingleOrderJson(const string &orderJson)
       bool ok = SendOrderWithFillingRetry(req, res);
       double closePx = res.price > 0 ? res.price : req.price;
       string msg = ok ? "Position closed in MT5" : ("MT5 Retcode " + IntegerToString(res.retcode) + " " + res.comment);
+      if(!ok && (res.retcode == 10031 || res.retcode == TRADE_RETCODE_CONNECTION))
+      {
+         msg += " (Koneksi terminal MT5 ke server broker terputus)";
+      }
       AckOrder(orderId, ok, posTicket, closePx, msg);
    }
 }
@@ -4172,7 +4231,7 @@ int OnInit()
    g_pollMs = MathMax(250, MathMin(10000, InpPollMs));
    EventSetMillisecondTimer(g_pollMs);
    SendHeartbeat();
-   PrintFormat("[SBT Bridge v1.04] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
+   PrintFormat("[SBT Bridge v1.06] Active & polling %s every %d ms", InpBridgeBaseUrl, g_pollMs);
    return(INIT_SUCCEEDED);
 }
 
